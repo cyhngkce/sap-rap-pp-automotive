@@ -1,0 +1,92 @@
+managed implementation in class zbp_auto_r_bomheader unique;
+strict ( 2 );
+with draft;
+
+define behavior for ZAUTO_R_BOMHeader alias BOMHeader
+persistent table zauto_pp_bom_hdr
+draft table zauto_p_bm_hdr_d
+etag master LocalLastChangedAt
+lock master total etag LastChangedAt
+authorization master ( global )
+{
+  create;
+  update;
+  delete;
+
+  field ( numbering : managed, readonly ) BomUuid;
+  field ( readonly ) BomNumber;
+  field ( mandatory ) MaterialUuid, ValidFrom, ValidTo, BaseQuantity, BaseUom;
+
+  determination generateBomNumber on modify { create; }
+
+  validation validateBOMCompleteness on save { create; update; }
+
+  draft action Edit;
+  draft action Activate optimized;
+  draft action Discard;
+  draft action Resume;
+  draft determine action Prepare
+  {
+    validation validateBOMCompleteness;
+  }
+
+  association _BOMItem { create; with draft; }
+
+  mapping for zauto_pp_bom_hdr corresponding
+  {
+    BomUuid           = bom_uuid;
+    BomNumber         = bom_number;
+    MaterialUuid      = material_uuid;
+    MaterialCode      = material_code;
+    ValidFrom         = valid_from;
+    ValidTo           = valid_to;
+    BaseQuantity      = base_quantity;
+    BaseUom           = base_uom;
+    Status            = status;
+    Notes             = notes;
+    CreatedBy         = created_by;
+    CreatedAt         = created_at;
+    LastChangedBy     = last_changed_by;
+    LastChangedAt     = last_changed_at;
+    LocalLastChangedAt = local_last_changed_at;
+  }
+}
+
+define behavior for ZAUTO_R_BOMItem alias BOMItem
+persistent table zauto_pp_bom_itm
+draft table zauto_p_bm_itm_d
+etag master LocalLastChangedAt
+lock dependent by _BOMHeader
+authorization dependent by _BOMHeader
+{
+  update;
+  delete;
+
+  field ( numbering : managed, readonly ) ItemUuid;
+  field ( readonly ) ItemNumber, BomUuid;
+  field ( mandatory ) MaterialUuid, ComponentQuantity, ComponentUom, ItemCategory;
+
+  association _BOMHeader { with draft; }
+
+  mapping for zauto_pp_bom_itm corresponding
+  {
+    ItemUuid          = item_uuid;
+    ItemNumber        = item_number;
+    BomUuid           = bom_uuid;
+    ParentItemUuid    = parent_item_uuid;
+    MaterialUuid      = material_uuid;
+    MaterialCode      = material_code;
+    ItemCategory      = item_category;
+    ComponentQuantity = component_quantity;
+    ComponentUom      = component_uom;
+    ScrapPercentage   = scrap_percentage;
+    IsCritical        = is_critical;
+    IsActive          = is_active;
+    Notes             = notes;
+    CreatedBy         = created_by;
+    CreatedAt         = created_at;
+    LastChangedBy     = last_changed_by;
+    LastChangedAt     = last_changed_at;
+    LocalLastChangedAt = local_last_changed_at;
+  }
+}

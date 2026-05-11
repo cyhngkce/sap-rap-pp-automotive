@@ -1,0 +1,6 @@
+@EndUserText.label: 'Cost and Stock Service Definition'
+define service ZAUTO_COST_SD {
+  expose ZAUTO_C_Prod         as ProductPlan;
+  expose ZAUTO_C_CostEstimate as CostEstimate;
+  expose ZAUTO_C_StockLedger  as StockLedger;
+}

@@ -1,0 +1,12 @@
+@EndUserText.label : 'Plant Value Help'
+@AbapCatalog.enhancement.category : #NOT_EXTENSIBLE
+@AbapCatalog.tableCategory : #TRANSPARENT
+@AbapCatalog.deliveryClass : #A
+@AbapCatalog.dataMaintenance : #RESTRICTED
+define table zauto_plant_vh {
+
+  key client   : abap.clnt not null;
+  key plant_id : abap.char(10) not null;
+  description  : abap.char(50) not null;
+
+}

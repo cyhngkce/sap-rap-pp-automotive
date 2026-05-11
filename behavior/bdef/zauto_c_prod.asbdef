@@ -1,0 +1,62 @@
+projection;
+strict ( 2 );
+use draft;
+use side effects;
+
+define behavior for ZAUTO_C_Prod alias ProductPlan
+{
+  use create;
+  use update;
+  use delete;
+
+  use action Edit;
+  use action Activate;
+  use action Discard;
+  use action Resume;
+  use action Prepare;
+
+  use action submitForApproval;
+  use action approve;
+  use action reject;
+  use action startProduction;
+  use action completeProduction;
+  use action cancelPlan;
+
+  use association _ProductionOrder { create; with draft; }
+  use association _Reservation     { create; with draft; }
+  use association _CostEstimate    { create; with draft; }
+}
+
+define behavior for ZAUTO_C_Order alias ProdOrder
+{
+  use update;
+  use delete;
+
+  use association _Plan      { with draft; }
+  use association _Operation { create; with draft; }
+}
+
+define behavior for ZAUTO_C_OPRTN alias Operation
+{
+  use update;
+  use delete;
+
+  use association _ProductionOrder { with draft; }
+  use association _Plan            { with draft; }
+}
+
+define behavior for ZAUTO_C_StockReservation alias StockReservation
+{
+  use update;
+  use delete;
+
+  use association _Plan { with draft; }
+}
+
+define behavior for ZAUTO_C_CostEstimate alias CostEstimate
+{
+  use update;
+  use delete;
+
+  use association _Plan { with draft; }
+}

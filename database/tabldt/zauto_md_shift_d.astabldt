@@ -1,0 +1,25 @@
+@EndUserText.label : 'Shift Master Table'
+@AbapCatalog.enhancement.category : #NOT_EXTENSIBLE
+@AbapCatalog.tableCategory : #TRANSPARENT
+@AbapCatalog.deliveryClass : #A
+@AbapCatalog.dataMaintenance : #RESTRICTED
+define table zauto_md_shift_d {
+
+  key client         : abap.clnt not null;
+  key shiftuuid      : sysuuid_x16 not null;
+  "%admin"           : include sych_bdl_draft_admin_inc;
+  shiftid            : abap.char(8);
+  shiftname          : abap.char(60);
+  workcenteruuid     : sysuuid_x16;
+  starttime          : abap.tims;
+  endtime            : abap.tims;
+  workinghours       : abap.dec(4,2);
+  validdays          : abap.char(7);
+  isactive           : abap_boolean;
+  createdby          : abp_creation_user;
+  createdat          : abp_creation_tstmpl;
+  lastchangedby      : abp_lastchange_user;
+  lastchangedat      : abp_lastchange_tstmpl;
+  locallastchangedat : abp_locinst_lastchange_tstmpl;
+
+}

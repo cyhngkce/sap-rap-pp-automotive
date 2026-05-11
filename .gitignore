@@ -1,0 +1,50 @@
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# IDE / Editor
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Eclipse / ABAP Development Tools
+.metadata/
+.project
+.classpath
+.settings/
+RemoteSystemsTempFiles/
+.recommenders/
+
+# SAP ABAP
+*.bak
+*.tmp
+*.log
+
+# Build / Cache
+node_modules/
+dist/
+build/
+*.cache
+
+# Test Coverage
+coverage/
+*.lcov
+
+# Environment
+.env
+.env.local
+*.local
+
+# Sensitive
+*.pem
+*.key
+secrets.json
+credentials.json
+
+# Project Specific
+*.zip.bak
+old_versions/
+scratch/

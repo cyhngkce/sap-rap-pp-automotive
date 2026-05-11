@@ -1,0 +1,12 @@
+@EndUserText.label : 'Material Type Value Help Table'
+@AbapCatalog.enhancement.category : #NOT_EXTENSIBLE
+@AbapCatalog.tableCategory : #TRANSPARENT
+@AbapCatalog.deliveryClass : #A
+@AbapCatalog.dataMaintenance : #RESTRICTED
+define table zauto_mat_type {
+
+  key client   : abap.clnt not null;
+  key mat_type : abap.char(10) not null;
+  description  : abap.char(50) not null;
+
+}

@@ -1,0 +1,12 @@
+@EndUserText.label : 'Machine Status Value Help Table'
+@AbapCatalog.enhancement.category : #NOT_EXTENSIBLE
+@AbapCatalog.tableCategory : #TRANSPARENT
+@AbapCatalog.deliveryClass : #A
+@AbapCatalog.dataMaintenance : #RESTRICTED
+define table zauto_vh_machine {
+
+  key client  : abap.clnt not null;
+  key status  : abap.char(15) not null;
+  description : abap.char(50) not null;
+
+}

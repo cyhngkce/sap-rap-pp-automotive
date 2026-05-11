@@ -1,0 +1,13 @@
+@EndUserText.label: 'Production Planning Service Definition'
+define service ZAUTO_PP_SD {
+  expose ZAUTO_C_Prod             as ProductPlan;
+  expose ZAUTO_C_Order            as ProductionOrder;
+  expose ZAUTO_C_OPRTN            as Operation;
+  expose ZAUTO_C_PlannedOrder     as PlannedOrder;
+  expose ZAUTO_C_DemandForecast   as DemandForecast;
+  expose ZAUTO_C_Material         as Material;
+  expose ZAUTO_C_WorkCenter       as WorkCenter;
+  expose ZAUTO_C_Machine          as Machine;
+  expose ZAUTO_C_StockReservation as StockReservation;
+  expose ZAUTO_C_CostEstimate     as CostEstimate;
+}

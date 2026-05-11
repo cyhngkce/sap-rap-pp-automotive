@@ -1,0 +1,12 @@
+@EndUserText.label : 'Shift Valid Days Value Help Table'
+@AbapCatalog.enhancement.category : #NOT_EXTENSIBLE
+@AbapCatalog.tableCategory : #TRANSPARENT
+@AbapCatalog.deliveryClass : #A
+@AbapCatalog.dataMaintenance : #RESTRICTED
+define table zauto_shift_days {
+
+  key client     : abap.clnt not null;
+  key valid_days : abap.char(7) not null;
+  description    : abap.char(50) not null;
+
+}

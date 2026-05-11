@@ -1,0 +1,100 @@
+CLASS lhc_DemandForecast DEFINITION INHERITING FROM cl_abap_behavior_handler.
+  PRIVATE SECTION.
+
+    METHODS get_global_authorizations FOR GLOBAL AUTHORIZATION
+      IMPORTING REQUEST requested_authorizations FOR DemandForecast RESULT result.
+
+    METHODS setDemandNumber FOR DETERMINE ON MODIFY
+      IMPORTING keys FOR DemandForecast~setDemandNumber.
+    METHODS setDefaultValues FOR DETERMINE ON MODIFY
+      IMPORTING keys FOR DemandForecast~setDefaultValues.
+    METHODS setYearMonth FOR DETERMINE ON MODIFY
+      IMPORTING keys FOR DemandForecast~setYearMonth.
+    METHODS validateDemandQuantity FOR VALIDATE ON SAVE
+      IMPORTING keys FOR DemandForecast~validateDemandQuantity.
+
+ENDCLASS.
+
+CLASS lhc_DemandForecast IMPLEMENTATION.
+
+  METHOD get_global_authorizations.
+    result-%create = if_abap_behv=>auth-allowed.
+    result-%update = if_abap_behv=>auth-allowed.
+    result-%delete = if_abap_behv=>auth-allowed.
+  ENDMETHOD.
+
+METHOD setDemandNumber.
+    READ ENTITIES OF ZAUTO_R_DemandForecast IN LOCAL MODE
+      ENTITY DemandForecast
+        FIELDS ( DemandNumber )
+        WITH CORRESPONDING #( keys )
+      RESULT DATA(lt_demands).
+
+    DATA lt_upd TYPE TABLE FOR UPDATE ZAUTO_R_DemandForecast\\DemandForecast.
+
+    LOOP AT lt_demands INTO DATA(ls).
+      APPEND VALUE #(
+        %tky         = ls-%tky
+        DemandNumber = zcl_zauto_pp_helper=>generate_business_number(
+                         iv_prefix   = zif_zauto_pp_const=>num_prefix-demand_forecast
+                         iv_sequence = sy-tabix )
+      ) TO lt_upd.
+    ENDLOOP.
+
+    MODIFY ENTITIES OF ZAUTO_R_DemandForecast IN LOCAL MODE
+      ENTITY DemandForecast
+        UPDATE FIELDS ( DemandNumber )
+        WITH lt_upd.
+  ENDMETHOD.
+
+METHOD setDefaultValues.
+  MODIFY ENTITIES OF ZAUTO_R_DemandForecast IN LOCAL MODE
+    ENTITY DemandForecast
+      UPDATE FIELDS ( Status DemandSource )
+      WITH VALUE #( FOR key IN keys
+                    ( %tky         = key-%tky
+                      Status       = zif_zauto_pp_const=>demand_status-open
+                      DemandSource = zif_zauto_pp_const=>demand_source-manual ) ).
+ENDMETHOD.
+
+  METHOD setYearMonth.
+
+  READ ENTITIES OF ZAUTO_R_DemandForecast IN LOCAL MODE
+    ENTITY DemandForecast
+      FIELDS ( ForecastDate )
+      WITH CORRESPONDING #( keys )
+    RESULT DATA(lt_demands).
+
+  MODIFY ENTITIES OF ZAUTO_R_DemandForecast IN LOCAL MODE
+    ENTITY DemandForecast
+      UPDATE FIELDS ( ForecastYear ForecastMonth )
+      WITH VALUE #( FOR ls IN lt_demands
+                    ( %tky          = ls-%tky
+                      ForecastYear  = ls-ForecastDate(4)
+                      ForecastMonth = ls-ForecastDate+4(2) ) ).
+
+  ENDMETHOD.
+
+  METHOD validateDemandQuantity.
+    READ ENTITIES OF ZAUTO_R_DemandForecast IN LOCAL MODE
+      ENTITY DemandForecast
+        FIELDS ( DemandQuantity )
+        WITH CORRESPONDING #( keys )
+      RESULT DATA(lt_demands).
+
+    LOOP AT lt_demands INTO DATA(ls_demand).
+      IF ls_demand-DemandQuantity <= 0.
+        APPEND VALUE #( %tky = ls_demand-%tky ) TO failed-demandforecast.
+        APPEND VALUE #(
+          %tky                    = ls_demand-%tky
+          %msg                    = new_message(
+                                      id       = zcl_zauto_pp_helper=>msgid
+                                      number   = '040'
+                                      severity = if_abap_behv_message=>severity-error )
+          %element-DemandQuantity = if_abap_behv=>mk-on
+        ) TO reported-demandforecast.
+      ENDIF.
+    ENDLOOP.
+  ENDMETHOD.
+
+ENDCLASS.

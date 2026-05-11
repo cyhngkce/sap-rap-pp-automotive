@@ -1,0 +1,929 @@
+CLASS lhc_PlannedOrder DEFINITION INHERITING FROM cl_abap_behavior_handler.
+  PRIVATE SECTION.
+
+    METHODS get_global_authorizations FOR GLOBAL AUTHORIZATION
+      IMPORTING REQUEST requested_authorizations FOR PlannedOrder RESULT result.
+
+    METHODS convertToOrder FOR MODIFY
+      IMPORTING keys FOR ACTION PlannedOrder~convertToOrder.
+
+    METHODS runMRP FOR MODIFY
+      IMPORTING keys FOR ACTION PlannedOrder~runMRP.
+
+    METHODS setPlannedOrderNumber FOR DETERMINE ON MODIFY
+      IMPORTING keys FOR PlannedOrder~setPlannedOrderNumber.
+
+    METHODS validateQuantity FOR VALIDATE ON SAVE
+      IMPORTING keys FOR PlannedOrder~validateQuantity.
+
+    METHODS get_routing_config
+      IMPORTING iv_mat_type       TYPE zauto_md_mat-material_type
+      EXPORTING ev_wc_id          TYPE zauto_md_workctr-workcenter_id
+                ev_mch_id         TYPE zauto_md_machine-machine_id
+                ev_op_name        TYPE zauto_pp_oprtn-operation_name
+                ev_op_type        TYPE zauto_pp_oprtn-operation_type
+                ev_hours_per_unit TYPE decfloat34.
+
+    METHODS calculate_schedule
+      IMPORTING iv_quantity       TYPE decfloat34
+                iv_hours_per_unit TYPE decfloat34
+                iv_start_date     TYPE zauto_pp_oprtn-planned_start_date
+                iv_wc_capacity    TYPE zauto_md_workctr-capacity
+                iv_cost_per_hour  TYPE zauto_md_workctr-cost_per_hour
+                iv_daily_hours    TYPE zauto_md_shift-working_hours
+      EXPORTING ev_duration       TYPE decfloat34
+                ev_planned_dur    TYPE zauto_pp_oprtn-planned_duration
+                ev_end_date       TYPE zauto_pp_oprtn-planned_end_date
+                ev_daily_hours    TYPE zauto_md_shift-working_hours
+                ev_days_needed    TYPE i
+                ev_cap_pct        TYPE zauto_pp_oprtn-capacity_percentage
+                ev_labor_cost     TYPE decfloat34.
+
+    METHODS create_production_order
+      IMPORTING iv_plan_uuid     TYPE sysuuid_x16
+                iv_material_uuid TYPE sysuuid_x16
+                iv_material_code TYPE zauto_md_mat-material_code
+                iv_wc_uuid       TYPE sysuuid_x16
+                iv_quantity      TYPE zauto_pp_order-order_quantity
+                iv_uom           TYPE zauto_pp_order-order_uom
+                iv_start_date    TYPE zauto_pp_oprtn-planned_start_date
+                iv_end_date      TYPE zauto_pp_oprtn-planned_end_date
+                iv_order_cid     TYPE string
+      EXPORTING ev_order_uuid    TYPE sysuuid_x16
+                ev_failed        TYPE abap_bool.
+
+    METHODS create_operation
+      IMPORTING iv_order_uuid  TYPE sysuuid_x16
+                iv_op_name     TYPE zauto_pp_oprtn-operation_name
+                iv_op_type     TYPE zauto_pp_oprtn-operation_type
+                iv_wc_uuid     TYPE sysuuid_x16
+                iv_mch_uuid    TYPE sysuuid_x16
+                iv_start_date  TYPE zauto_pp_oprtn-planned_start_date
+                iv_end_date    TYPE zauto_pp_oprtn-planned_end_date
+                iv_planned_dur TYPE zauto_pp_oprtn-planned_duration
+                iv_cap_pct     TYPE zauto_pp_oprtn-capacity_percentage
+                iv_op_cid      TYPE string
+      EXPORTING ev_failed      TYPE abap_bool.
+
+    TYPES: BEGIN OF ty_existing_cost,
+             cost_uuid     TYPE zauto_pp_cost-cost_uuid,
+             plan_uuid     TYPE zauto_pp_cost-plan_uuid,
+             material_cost TYPE zauto_pp_cost-material_cost,
+             labor_cost    TYPE zauto_pp_cost-labor_cost,
+           END OF ty_existing_cost.
+
+    METHODS create_cost_estimate
+      IMPORTING iv_plan_uuid     TYPE sysuuid_x16
+                iv_material_uuid TYPE sysuuid_x16
+                iv_material_code TYPE zauto_md_mat-material_code
+                iv_material_cost TYPE decfloat34
+                iv_labor_cost    TYPE decfloat34
+                iv_cid           TYPE string
+                is_existing      TYPE ty_existing_cost OPTIONAL.
+
+        METHODS explode_bom_for_order
+          IMPORTING iv_material_uuid TYPE sysuuid_x16
+                    iv_material_code TYPE zauto_md_mat-material_code
+                    iv_order_uuid    TYPE sysuuid_x16
+                    iv_plan_uuid     TYPE sysuuid_x16
+                    iv_quantity      TYPE zauto_pp_order-order_quantity
+          EXPORTING ev_material_cost TYPE decfloat34
+                    ev_bom_found     TYPE abap_bool.
+
+ENDCLASS.
+
+CLASS lhc_PlannedOrder IMPLEMENTATION.
+
+  METHOD get_global_authorizations.
+    result-%create = if_abap_behv=>auth-allowed.
+    result-%update = if_abap_behv=>auth-allowed.
+    result-%delete = if_abap_behv=>auth-allowed.
+    result-%action-runMRP         = if_abap_behv=>auth-allowed.
+    result-%action-convertToOrder = if_abap_behv=>auth-allowed.
+  ENDMETHOD.
+
+METHOD setPlannedOrderNumber.
+    READ ENTITIES OF ZAUTO_R_PlannedOrder IN LOCAL MODE
+      ENTITY PlannedOrder
+        FIELDS ( PlannedOrderNumber )
+        WITH CORRESPONDING #( keys )
+      RESULT DATA(lt_planned).
+
+    DATA lt_upd TYPE TABLE FOR UPDATE ZAUTO_R_PlannedOrder\\PlannedOrder.
+
+    LOOP AT lt_planned INTO DATA(ls).
+      APPEND VALUE #(
+        %tky               = ls-%tky
+        PlannedOrderNumber = zcl_zauto_pp_helper=>generate_business_number(
+                               iv_prefix   = zif_zauto_pp_const=>num_prefix-planned_order
+                               iv_sequence = sy-tabix )
+      ) TO lt_upd.
+    ENDLOOP.
+
+    MODIFY ENTITIES OF ZAUTO_R_PlannedOrder IN LOCAL MODE
+      ENTITY PlannedOrder
+        UPDATE FIELDS ( PlannedOrderNumber )
+        WITH lt_upd.
+  ENDMETHOD.
+
+  METHOD validateQuantity.
+    READ ENTITIES OF ZAUTO_R_PlannedOrder IN LOCAL MODE
+      ENTITY PlannedOrder
+        FIELDS ( PlannedQuantity )
+        WITH CORRESPONDING #( keys )
+      RESULT DATA(lt_planned).
+
+    LOOP AT lt_planned INTO DATA(ls_planned).
+      IF ls_planned-PlannedQuantity <= 0.
+        APPEND VALUE #( %tky = ls_planned-%tky ) TO failed-plannedorder.
+        APPEND VALUE #(
+          %tky        = ls_planned-%tky
+          %state_area = 'VALIDATE_QTY'
+          %msg        = new_message(
+                          id       = zcl_zauto_pp_helper=>msgid
+                          number   = '042'
+                          severity = if_abap_behv_message=>severity-error )
+        ) TO reported-plannedorder.
+      ENDIF.
+    ENDLOOP.
+  ENDMETHOD.
+
+METHOD runMRP.
+
+  DATA(ls_param) = keys[ 1 ]-%param.
+  DATA(lv_year)  = ls_param-forecast_year.
+  DATA(lv_month) = ls_param-forecast_month.
+
+  SELECT demand_uuid, material_uuid, material_code,
+         demand_quantity, demand_uom, forecast_date
+    FROM zauto_pp_demand
+    WHERE forecast_year  = @lv_year
+      AND forecast_month = @lv_month
+      AND status         = @zif_zauto_pp_const=>demand_status-open
+      AND demand_quantity > 0
+    INTO TABLE @DATA(lt_demands).
+
+  IF lt_demands IS INITIAL.
+    APPEND VALUE #(
+      %msg = new_message(
+               id       = zcl_zauto_pp_helper=>msgid
+               number   = '032'
+               severity = if_abap_behv_message=>severity-warning )
+    ) TO reported-plannedorder.
+    RETURN.
+  ENDIF.
+
+  DATA lt_new_orders TYPE TABLE FOR CREATE ZAUTO_R_PlannedOrder.
+
+  LOOP AT lt_demands INTO DATA(ls_demand).
+    APPEND VALUE #(
+      %cid                = |CID_PO_{ ls_demand-demand_uuid }|
+      DemandUuid          = ls_demand-demand_uuid
+      MaterialUuid        = ls_demand-material_uuid
+      MaterialCode        = ls_demand-material_code
+      PlannedQuantity     = ls_demand-demand_quantity
+      PlannedUom          = ls_demand-demand_uom
+      SuggestedStartDate  = ls_demand-forecast_date
+      SuggestedEndDate    = ls_demand-forecast_date +
+                            zif_zauto_pp_const=>defaults-planned_order_offset
+      Status              = zif_zauto_pp_const=>planned_status-open
+    ) TO lt_new_orders.
+  ENDLOOP.
+
+  MODIFY ENTITIES OF ZAUTO_R_PlannedOrder IN LOCAL MODE
+    ENTITY PlannedOrder
+      CREATE FIELDS ( DemandUuid MaterialUuid MaterialCode
+                      PlannedQuantity PlannedUom
+                      SuggestedStartDate SuggestedEndDate Status )
+      WITH lt_new_orders
+    MAPPED   DATA(ls_po_mapped)
+    FAILED   DATA(ls_po_failed)
+    REPORTED DATA(ls_po_reported).
+
+  IF ls_po_failed-plannedorder IS NOT INITIAL.
+    APPEND VALUE #(
+      %msg = new_message(
+               id       = zcl_zauto_pp_helper=>msgid
+               number   = '036'
+               severity = if_abap_behv_message=>severity-warning )
+    ) TO reported-plannedorder.
+
+    DATA lt_failed_cids TYPE TABLE OF abp_behv_cid.
+    LOOP AT ls_po_failed-plannedorder INTO DATA(ls_fail).
+      APPEND ls_fail-%cid TO lt_failed_cids.
+    ENDLOOP.
+  ENDIF.
+
+  DATA lt_demand_upd TYPE TABLE FOR UPDATE ZAUTO_R_DemandForecast\\DemandForecast.
+
+  LOOP AT lt_demands INTO ls_demand.
+    DATA(lv_cid) = |CID_PO_{ ls_demand-demand_uuid }|.
+
+    IF line_exists( lt_failed_cids[ table_line = lv_cid ] ).
+      CONTINUE.
+    ENDIF.
+
+    APPEND VALUE #(
+      %key-DemandUuid = ls_demand-demand_uuid
+      Status          = zif_zauto_pp_const=>demand_status-processed
+      %control-Status = if_abap_behv=>mk-on
+    ) TO lt_demand_upd.
+  ENDLOOP.
+
+  IF lt_demand_upd IS NOT INITIAL.
+    MODIFY ENTITIES OF ZAUTO_R_DemandForecast
+      ENTITY DemandForecast
+        UPDATE FIELDS ( Status )
+        WITH lt_demand_upd
+      FAILED   DATA(ls_df_failed)
+      REPORTED DATA(ls_df_reported).
+
+    IF ls_df_failed-demandforecast IS NOT INITIAL.
+      APPEND VALUE #(
+        %msg = new_message(
+                 id       = zcl_zauto_pp_helper=>msgid
+                 number   = '037'
+                 severity = if_abap_behv_message=>severity-warning )
+      ) TO reported-plannedorder.
+    ENDIF.
+  ENDIF.
+
+  DATA(lv_success_count) = lines( lt_demands ) - lines( lt_failed_cids ).
+  APPEND VALUE #(
+    %msg = new_message(
+             id       = zcl_zauto_pp_helper=>msgid
+             number   = '033'
+             severity = if_abap_behv_message=>severity-success
+             v1       = |{ lv_success_count }| )
+  ) TO reported-plannedorder.
+
+ENDMETHOD.
+
+METHOD get_routing_config.
+  CASE iv_mat_type.
+    WHEN zif_zauto_pp_const=>mat_type-finished.
+      ev_wc_id          = zif_zauto_pp_const=>routing-wc_assembly.
+      ev_mch_id         = zif_zauto_pp_const=>routing-mch_assembly.
+      ev_op_name        = 'Motor Montaj'.
+      ev_op_type        = zif_zauto_pp_const=>op_type-assembly.
+      ev_hours_per_unit = '2.50'.
+    WHEN zif_zauto_pp_const=>mat_type-semi.
+      ev_wc_id          = zif_zauto_pp_const=>routing-wc_assembly.
+      ev_mch_id         = zif_zauto_pp_const=>routing-mch_assembly.
+      ev_op_name        = 'Yarı Mamul Montaj'.
+      ev_op_type        = zif_zauto_pp_const=>op_type-assembly.
+      ev_hours_per_unit = '1.00'.
+    WHEN zif_zauto_pp_const=>mat_type-purchased.
+      ev_wc_id          = zif_zauto_pp_const=>routing-wc_machining.
+      ev_mch_id         = zif_zauto_pp_const=>routing-mch_machining.
+      ev_op_name        = 'Metal İşleme'.
+      ev_op_type        = zif_zauto_pp_const=>op_type-machining.
+      ev_hours_per_unit = '0.50'.
+    WHEN zif_zauto_pp_const=>mat_type-raw.
+      ev_wc_id          = zif_zauto_pp_const=>routing-wc_machining.
+      ev_mch_id         = zif_zauto_pp_const=>routing-mch_machining.
+      ev_op_name        = 'Ham Madde İşleme'.
+      ev_op_type        = zif_zauto_pp_const=>op_type-machining.
+      ev_hours_per_unit = '0.25'.
+    WHEN OTHERS.
+      ev_wc_id          = zif_zauto_pp_const=>routing-wc_assembly.
+      ev_mch_id         = zif_zauto_pp_const=>routing-mch_assembly.
+      ev_op_name        = 'Genel Operasyon'.
+      ev_op_type        = zif_zauto_pp_const=>op_type-general.
+      ev_hours_per_unit = '1.00'.
+  ENDCASE.
+ENDMETHOD.
+
+METHOD calculate_schedule.
+  ev_duration    = iv_hours_per_unit * iv_quantity.
+  ev_planned_dur = CONV #( ev_duration ).
+
+  ev_daily_hours = iv_daily_hours.
+  IF ev_daily_hours IS INITIAL OR ev_daily_hours = 0.
+    ev_daily_hours = 8.
+  ENDIF.
+
+  DATA lv_days_dec TYPE decfloat34.
+  lv_days_dec    = ceil( ev_duration / CONV decfloat34( ev_daily_hours ) ).
+  ev_days_needed = CONV i( lv_days_dec ).
+  IF ev_days_needed < 1. ev_days_needed = 1. ENDIF.
+
+  ev_end_date = iv_start_date + ev_days_needed.
+
+  IF iv_wc_capacity > 0.
+    DATA lv_daily_need TYPE decfloat34.
+    lv_daily_need = ev_duration / CONV decfloat34( ev_days_needed ).
+    ev_cap_pct = ( lv_daily_need /
+                   CONV decfloat34( iv_wc_capacity ) ) * 100.
+    IF ev_cap_pct > 999. ev_cap_pct = 999. ENDIF.
+  ELSE.
+    ev_cap_pct = 0.
+  ENDIF.
+
+  ev_labor_cost = ev_duration * CONV decfloat34( iv_cost_per_hour ).
+ENDMETHOD.
+
+  METHOD create_production_order.
+    ev_failed = abap_false.
+
+    DATA ls_mapped   TYPE RESPONSE FOR MAPPED ZAUTO_R_PROD.
+    DATA ls_failed   TYPE RESPONSE FOR FAILED ZAUTO_R_PROD.
+    DATA ls_reported TYPE RESPONSE FOR REPORTED ZAUTO_R_PROD.
+
+    MODIFY ENTITIES OF ZAUTO_R_PROD
+      ENTITY ProductPlan
+        CREATE BY \_ProductionOrder
+        FIELDS ( MaterialUuid MaterialCode WorkcenterUuid
+                 OrderQuantity OrderUom
+                 PlannedStartDate PlannedEndDate )
+        WITH VALUE #( (
+          %tky    = VALUE #( PlanUuid = iv_plan_uuid )
+          %target = VALUE #( (
+            %cid             = iv_order_cid
+            MaterialUuid     = iv_material_uuid
+            MaterialCode     = iv_material_code
+            WorkcenterUuid   = iv_wc_uuid
+            OrderQuantity    = iv_quantity
+            OrderUom         = iv_uom
+            PlannedStartDate = iv_start_date
+            PlannedEndDate   = iv_end_date
+          ) )
+        ) )
+      MAPPED ls_mapped
+      REPORTED ls_reported
+      FAILED ls_failed.
+
+    IF ls_failed-prodorder IS NOT INITIAL.
+      ev_failed = abap_true.
+      RETURN.
+    ENDIF.
+
+    ev_order_uuid = VALUE sysuuid_x16(
+      ls_mapped-prodorder[ 1 ]-OrderUuid OPTIONAL ).
+  ENDMETHOD.
+
+  METHOD create_operation.
+    ev_failed = abap_false.
+
+    DATA ls_mapped   TYPE RESPONSE FOR MAPPED ZAUTO_R_PROD.
+    DATA ls_failed   TYPE RESPONSE FOR FAILED ZAUTO_R_PROD.
+    DATA ls_reported TYPE RESPONSE FOR REPORTED ZAUTO_R_PROD.
+
+    MODIFY ENTITIES OF ZAUTO_R_PROD
+      ENTITY ProdOrder
+        CREATE BY \_Operation
+        FIELDS ( OperationName OperationType
+                 WorkcenterUuid MachineUuid
+                 PlannedStartDate PlannedEndDate
+                 PlannedDuration DurationUom
+                 SequenceNumber CapacityPercentage )
+        WITH VALUE #( (
+          %tky    = VALUE #( OrderUuid = iv_order_uuid )
+          %target = VALUE #( (
+            %cid               = iv_op_cid
+            OperationName      = iv_op_name
+            OperationType      = iv_op_type
+            WorkcenterUuid     = iv_wc_uuid
+            MachineUuid        = iv_mch_uuid
+            PlannedStartDate   = iv_start_date
+            PlannedEndDate     = iv_end_date
+            PlannedDuration    = iv_planned_dur
+            DurationUom        = 'H'
+            SequenceNumber     = 10
+            CapacityPercentage = iv_cap_pct
+          ) )
+        ) )
+      MAPPED ls_mapped
+      REPORTED ls_reported
+      FAILED ls_failed.
+
+    IF ls_failed-operation IS NOT INITIAL.
+      ev_failed = abap_true.
+    ENDIF.
+  ENDMETHOD.
+
+  METHOD explode_bom_for_order.
+      ev_material_cost = 0.
+      ev_bom_found     = abap_false.
+
+      SELECT SINGLE bom_uuid
+        FROM zauto_pp_bom_hdr
+        WHERE material_uuid = @iv_material_uuid
+          AND status        = @zif_zauto_pp_const=>bom_status-active
+        INTO @DATA(lv_bom_uuid).
+
+      IF sy-subrc <> 0.
+        SELECT SINGLE bom_uuid
+          FROM zauto_pp_bom_hdr
+          WHERE material_code = @iv_material_code
+            AND status        = @zif_zauto_pp_const=>bom_status-active
+          INTO @lv_bom_uuid.
+      ENDIF.
+
+      IF sy-subrc <> 0.
+        RETURN.
+      ENDIF.
+
+      SELECT item_uuid, material_uuid, material_code,
+             component_quantity, component_uom, scrap_percentage
+        FROM zauto_pp_bom_itm
+        WHERE bom_uuid       = @lv_bom_uuid
+          AND is_active      = @abap_true
+          AND item_category <> @zif_zauto_pp_const=>item_category-phantom
+        INTO TABLE @DATA(lt_bom_items).
+
+      IF lt_bom_items IS INITIAL.
+        RETURN.
+      ENDIF.
+
+      ev_bom_found = abap_true.
+
+    DATA lt_comp_range TYPE RANGE OF sysuuid_x16.
+    lt_comp_range = VALUE #( FOR ls IN lt_bom_items
+                             ( sign = 'I' option = 'EQ' low = ls-material_uuid ) ).
+
+    SELECT material_uuid, unit_price
+      FROM zauto_md_mat
+      WHERE material_uuid IN @lt_comp_range
+      INTO TABLE @DATA(lt_prices).
+
+    SELECT reservation_uuid, material_uuid, reserved_quantity
+      FROM zauto_pp_reserv
+      WHERE plan_uuid = @iv_plan_uuid
+        AND status    = @zif_zauto_pp_const=>reserv_status-pending
+      INTO TABLE @DATA(lt_existing_reserv).
+
+    DATA(lv_date)          = cl_abap_context_info=>get_system_date( ).
+    DATA lv_total_mat_cost TYPE decfloat34.
+    DATA lv_new_qty TYPE zauto_pp_reserv-reserved_quantity.
+
+    DATA lt_create_reserv TYPE TABLE FOR CREATE ZAUTO_R_PROD\_Reservation.
+    DATA lt_update_reserv TYPE TABLE FOR UPDATE ZAUTO_R_PROD\\StockReservation.
+
+    DATA ls_create_reserv  LIKE LINE OF lt_create_reserv.
+    DATA ls_target_reserv  LIKE LINE OF ls_create_reserv-%target.
+
+    LOOP AT lt_bom_items INTO DATA(ls_item).
+
+      DATA lv_net_qty TYPE decfloat34.
+      lv_net_qty = ls_item-component_quantity *
+                   ( 1 + ls_item-scrap_percentage / 100 ) *
+                   CONV decfloat34( iv_quantity ).
+
+      DATA(lv_unit_price) = VALUE zauto_md_mat-unit_price(
+        lt_prices[ material_uuid = ls_item-material_uuid ]-unit_price
+        OPTIONAL ).
+
+      lv_total_mat_cost += lv_net_qty * CONV decfloat34( lv_unit_price ).
+
+      DATA(lv_loop_idx) = sy-tabix.
+
+      READ TABLE lt_existing_reserv INTO DATA(ls_existing)
+        WITH KEY material_uuid = ls_item-material_uuid.
+
+      IF sy-subrc = 0.
+        lv_new_qty = ls_existing-reserved_quantity +
+                     CONV zauto_pp_reserv-reserved_quantity( lv_net_qty ).
+
+        APPEND VALUE #(
+          %key-ReservationUuid = ls_existing-reservation_uuid
+          ReservedQuantity     = lv_new_qty
+          %control-ReservedQuantity = if_abap_behv=>mk-on
+        ) TO lt_update_reserv.
+
+      ELSE.
+
+        READ TABLE lt_create_reserv ASSIGNING FIELD-SYMBOL(<plan_create>)
+          WITH TABLE KEY entity COMPONENTS PlanUuid = iv_plan_uuid.
+
+        IF sy-subrc <> 0.
+          ls_create_reserv-%tky-PlanUuid = iv_plan_uuid.
+          CLEAR ls_create_reserv-%target.
+          APPEND ls_create_reserv TO lt_create_reserv.
+          READ TABLE lt_create_reserv ASSIGNING <plan_create>
+            WITH TABLE KEY entity COMPONENTS PlanUuid = iv_plan_uuid.
+        ENDIF.
+
+        CLEAR ls_target_reserv.
+        ls_target_reserv-%cid             = |CID_RSV_{ iv_plan_uuid }{ lv_loop_idx }|.
+        ls_target_reserv-MaterialUuid     = ls_item-material_uuid.
+        ls_target_reserv-MaterialCode     = ls_item-material_code.
+        ls_target_reserv-ReservedQuantity = CONV #( lv_net_qty ).
+        ls_target_reserv-ReservedUom      = ls_item-component_uom.
+        ls_target_reserv-ReservationDate  = lv_date.
+        ls_target_reserv-Status           = zif_zauto_pp_const=>reserv_status-pending.
+        ls_target_reserv-%control-MaterialUuid     = if_abap_behv=>mk-on.
+        ls_target_reserv-%control-MaterialCode     = if_abap_behv=>mk-on.
+        ls_target_reserv-%control-ReservedQuantity = if_abap_behv=>mk-on.
+        ls_target_reserv-%control-ReservedUom      = if_abap_behv=>mk-on.
+        ls_target_reserv-%control-ReservationDate  = if_abap_behv=>mk-on.
+        ls_target_reserv-%control-Status           = if_abap_behv=>mk-on.
+
+        APPEND ls_target_reserv TO <plan_create>-%target.
+
+      ENDIF.
+
+    ENDLOOP.
+
+    IF lt_update_reserv IS NOT INITIAL.
+      MODIFY ENTITIES OF ZAUTO_R_PROD
+        ENTITY StockReservation
+          UPDATE FIELDS ( ReservedQuantity )
+          WITH lt_update_reserv
+        FAILED   DATA(ls_upd_failed)
+        REPORTED DATA(ls_upd_reported).
+
+      IF ls_upd_failed-stockreservation IS NOT INITIAL.
+        ev_bom_found = abap_false.
+        RETURN.
+      ENDIF.
+    ENDIF.
+
+    IF lt_create_reserv IS NOT INITIAL.
+      MODIFY ENTITIES OF ZAUTO_R_PROD
+        ENTITY ProductPlan
+          CREATE BY \_Reservation
+          FIELDS ( MaterialUuid MaterialCode
+                   ReservedQuantity ReservedUom
+                   ReservationDate Status )
+          WITH lt_create_reserv
+        FAILED   DATA(ls_crt_failed)
+        REPORTED DATA(ls_crt_reported).
+
+      IF ls_crt_failed-productplan IS NOT INITIAL OR
+         ls_crt_failed-stockreservation IS NOT INITIAL.
+        ev_bom_found = abap_false.
+        RETURN.
+      ENDIF.
+    ENDIF.
+
+    ev_material_cost = lv_total_mat_cost.
+
+  ENDMETHOD.
+
+METHOD create_cost_estimate.
+  DATA ls_mapped   TYPE RESPONSE FOR MAPPED EARLY ZAUTO_R_PROD.
+  DATA ls_failed   TYPE RESPONSE FOR FAILED EARLY ZAUTO_R_PROD.
+  DATA ls_reported TYPE RESPONSE FOR REPORTED EARLY ZAUTO_R_PROD.
+
+  IF is_existing-cost_uuid IS NOT INITIAL.
+
+    DATA(lv_new_mat)   = is_existing-material_cost + iv_material_cost.
+    DATA(lv_new_labor) = is_existing-labor_cost    + iv_labor_cost.
+    DATA(lv_new_total) = lv_new_mat + lv_new_labor.
+
+    MODIFY ENTITIES OF ZAUTO_R_PROD
+      ENTITY CostEstimate
+        UPDATE FIELDS ( MaterialCost LaborCost TotalCost CostDate )
+        WITH VALUE #( (
+          %key-CostUuid = is_existing-cost_uuid
+          MaterialCost  = CONV #( lv_new_mat )
+          LaborCost     = CONV #( lv_new_labor )
+          TotalCost     = CONV #( lv_new_total )
+          CostDate      = cl_abap_context_info=>get_system_date( )
+        ) )
+      MAPPED ls_mapped
+      REPORTED ls_reported
+      FAILED ls_failed.
+
+  ELSE.
+
+    DATA(lv_total) = iv_material_cost + iv_labor_cost.
+
+    MODIFY ENTITIES OF ZAUTO_R_PROD
+      ENTITY ProductPlan
+        CREATE BY \_CostEstimate
+          FIELDS ( MaterialUuid MaterialCode
+                   MaterialCost LaborCost OverheadCost
+                   TotalCost ActualCost
+                   Currency CostDate Status )
+          WITH VALUE #( (
+            %key-PlanUuid = iv_plan_uuid
+            %target = VALUE #( (
+              %cid         = iv_cid
+              MaterialUuid = iv_material_uuid
+              MaterialCode = iv_material_code
+              MaterialCost = CONV #( iv_material_cost )
+              LaborCost    = CONV #( iv_labor_cost )
+              OverheadCost = '0.00'
+              TotalCost    = CONV #( lv_total )
+              ActualCost   = '0.00'
+              Currency     = zif_zauto_pp_const=>default_currency
+              CostDate     = cl_abap_context_info=>get_system_date( )
+              Status       = zif_zauto_pp_const=>cost_status-draft
+            ) )
+          ) )
+      MAPPED ls_mapped
+      REPORTED ls_reported
+      FAILED ls_failed.
+
+  ENDIF.
+
+ENDMETHOD.
+
+METHOD convertToOrder.
+
+  READ ENTITIES OF ZAUTO_R_PlannedOrder IN LOCAL MODE
+    ENTITY PlannedOrder
+      FIELDS ( Status MaterialUuid MaterialCode
+               PlannedQuantity PlannedUom
+               SuggestedStartDate SuggestedEndDate )
+      WITH CORRESPONDING #( keys )
+    RESULT DATA(lt_planned).
+
+  CHECK lt_planned IS NOT INITIAL.
+
+  DATA lt_mat_range TYPE RANGE OF sysuuid_x16.
+  lt_mat_range = VALUE #( FOR ls IN lt_planned
+                          ( sign   = 'I'
+                            option = 'EQ'
+                            low    = ls-MaterialUuid ) ).
+
+
+SELECT material_uuid, plan_uuid, planned_start_date, planned_end_date, created_at
+  FROM zauto_pp_prod
+  WHERE material_uuid IN @lt_mat_range
+    AND status IN ( @zif_zauto_pp_const=>plan_status-new,
+                    @zif_zauto_pp_const=>plan_status-approved )
+  INTO TABLE @DATA(lt_plans_by_mat).
+
+  SORT lt_plans_by_mat BY material_uuid created_at DESCENDING.
+
+
+  SELECT material_uuid, material_type
+    FROM zauto_md_mat
+    WHERE material_uuid IN @lt_mat_range
+    INTO TABLE @DATA(lt_mat_types).
+
+
+  SELECT workcenter_id, workcenter_uuid, capacity, cost_per_hour
+    FROM zauto_md_workctr
+    WHERE workcenter_id IN (@zif_zauto_pp_const=>routing-wc_assembly, @zif_zauto_pp_const=>routing-wc_machining)
+    INTO TABLE @DATA(lt_wcs).
+
+
+  SELECT machine_id, machine_uuid
+    FROM zauto_md_machine
+    WHERE machine_id IN (@zif_zauto_pp_const=>routing-mch_machining, @zif_zauto_pp_const=>routing-mch_assembly)
+    INTO TABLE @DATA(lt_machines).
+
+
+  DATA lt_wc_range TYPE RANGE OF sysuuid_x16.
+  lt_wc_range = VALUE #( FOR lr IN lt_wcs
+                         ( sign   = 'I'
+                           option = 'EQ'
+                           low    = lr-workcenter_uuid ) ).
+
+  SELECT workcenter_uuid, SUM( working_hours ) AS daily_hours
+    FROM zauto_md_shift
+    WHERE workcenter_uuid IN @lt_wc_range
+      AND is_active = @abap_true
+    GROUP BY workcenter_uuid
+    INTO TABLE @DATA(lt_shift_hours).
+
+
+    DATA lt_plan_uuid_range TYPE RANGE OF sysuuid_x16.
+    lt_plan_uuid_range = VALUE #( FOR ly IN lt_plans_by_mat
+                                  ( sign = 'I' option = 'EQ' low = ly-plan_uuid ) ).
+
+    SELECT cost_uuid, plan_uuid, material_cost, labor_cost
+      FROM zauto_pp_cost
+      WHERE plan_uuid IN @lt_plan_uuid_range
+      INTO TABLE @DATA(lt_existing_costs).
+
+
+  LOOP AT lt_planned INTO DATA(ls_planned).
+
+    IF ls_planned-Status <> zif_zauto_pp_const=>planned_status-open.
+      APPEND VALUE #( %tky = ls_planned-%tky ) TO failed-plannedorder.
+      APPEND VALUE #(
+            %tky = ls_planned-%tky
+            %msg = new_message(
+                     id       = zcl_zauto_pp_helper=>msgid
+                     number   = '031'
+                     severity = if_abap_behv_message=>severity-error )
+          ) TO reported-plannedorder.
+      CONTINUE.
+    ENDIF.
+
+    DATA lt_matching_plans TYPE TABLE OF sysuuid_x16.
+    CLEAR lt_matching_plans.
+
+    LOOP AT lt_plans_by_mat INTO DATA(ls_plan_ref)
+      WHERE material_uuid = ls_planned-MaterialUuid.
+
+      IF ls_planned-SuggestedStartDate >= ls_plan_ref-planned_start_date AND
+         ls_planned-SuggestedStartDate <= ls_plan_ref-planned_end_date.
+        APPEND ls_plan_ref-plan_uuid TO lt_matching_plans.
+      ENDIF.
+
+    ENDLOOP.
+
+    IF lt_matching_plans IS INITIAL.
+      APPEND VALUE #( %tky = ls_planned-%tky ) TO failed-plannedorder.
+      APPEND VALUE #(
+        %tky = ls_planned-%tky
+        %msg = new_message(
+                 id       = zcl_zauto_pp_helper=>msgid
+                 number   = '034'
+                 severity = if_abap_behv_message=>severity-error
+                 v1       = ls_planned-MaterialCode )
+      ) TO reported-plannedorder.
+      CONTINUE.
+    ENDIF.
+
+    IF lines( lt_matching_plans ) > 1.
+      APPEND VALUE #( %tky = ls_planned-%tky ) TO failed-plannedorder.
+      APPEND VALUE #(
+        %tky = ls_planned-%tky
+        %msg = new_message(
+                 id       = zcl_zauto_pp_helper=>msgid
+                 number   = '085'
+                 severity = if_abap_behv_message=>severity-error
+                 v1       = ls_planned-MaterialCode
+                 v2       = |{ lines( lt_matching_plans ) }| )
+      ) TO reported-plannedorder.
+      CONTINUE.
+    ENDIF.
+
+    DATA(lv_plan_uuid) = lt_matching_plans[ 1 ].
+
+    DATA(lv_mat_type) = VALUE zauto_md_mat-material_type(
+      lt_mat_types[ material_uuid = ls_planned-MaterialUuid ]-material_type
+      OPTIONAL ).
+
+    DATA lv_wc_id          TYPE zauto_md_workctr-workcenter_id.
+    DATA lv_mch_id         TYPE zauto_md_machine-machine_id.
+    DATA lv_op_name        TYPE zauto_pp_oprtn-operation_name.
+    DATA lv_op_type        TYPE zauto_pp_oprtn-operation_type.
+    DATA lv_hours_per_unit TYPE decfloat34.
+
+    get_routing_config(
+      EXPORTING iv_mat_type       = lv_mat_type
+      IMPORTING ev_wc_id          = lv_wc_id
+                ev_mch_id         = lv_mch_id
+                ev_op_name        = lv_op_name
+                ev_op_type        = lv_op_type
+                ev_hours_per_unit = lv_hours_per_unit ).
+
+    DATA(ls_wc) = VALUE #(
+      lt_wcs[ workcenter_id = lv_wc_id ] OPTIONAL ).
+
+    DATA(lv_mch_uuid) = VALUE zauto_md_machine-machine_uuid(
+      lt_machines[ machine_id = lv_mch_id ]-machine_uuid
+      OPTIONAL ).
+
+    DATA(lv_prefetched_hours) = VALUE zauto_md_shift-working_hours(
+      lt_shift_hours[ workcenter_uuid = ls_wc-workcenter_uuid ]-daily_hours
+      OPTIONAL ).
+
+    DATA lv_duration    TYPE decfloat34.
+    DATA lv_planned_dur TYPE zauto_pp_oprtn-planned_duration.
+    DATA lv_end_date    TYPE zauto_pp_oprtn-planned_end_date.
+    DATA lv_daily_hours TYPE zauto_md_shift-working_hours.
+    DATA lv_days_needed TYPE i.
+    DATA lv_cap_pct     TYPE zauto_pp_oprtn-capacity_percentage.
+    DATA lv_labor_cost  TYPE decfloat34.
+
+    IF lv_prefetched_hours > 0.
+      lv_daily_hours = lv_prefetched_hours.
+    ELSE.
+      lv_daily_hours = 8.
+    ENDIF.
+
+    calculate_schedule(
+      EXPORTING iv_quantity       = CONV decfloat34( ls_planned-PlannedQuantity )
+                iv_hours_per_unit = lv_hours_per_unit
+                iv_start_date     = ls_planned-SuggestedStartDate
+                iv_wc_capacity    = ls_wc-capacity
+                iv_cost_per_hour  = ls_wc-cost_per_hour
+                iv_daily_hours    = lv_daily_hours
+      IMPORTING ev_duration       = lv_duration
+                ev_planned_dur    = lv_planned_dur
+                ev_end_date       = lv_end_date
+                ev_daily_hours    = lv_daily_hours
+                ev_days_needed    = lv_days_needed
+                ev_cap_pct        = lv_cap_pct
+                ev_labor_cost     = lv_labor_cost ).
+
+    DATA(lv_order_cid) = |CID_ORD_{ ls_planned-PlannedOrderUuid }|.
+    DATA(lv_op_cid)    = |CID_OP_{ ls_planned-PlannedOrderUuid }|.
+
+    DATA lv_new_order_uuid TYPE sysuuid_x16.
+    DATA lv_failed         TYPE abap_bool.
+
+    create_production_order(
+      EXPORTING iv_plan_uuid     = lv_plan_uuid
+                iv_material_uuid = ls_planned-MaterialUuid
+                iv_material_code = ls_planned-MaterialCode
+                iv_wc_uuid       = ls_wc-workcenter_uuid
+                iv_quantity      = ls_planned-PlannedQuantity
+                iv_uom           = ls_planned-PlannedUom
+                iv_start_date    = ls_planned-SuggestedStartDate
+                iv_end_date      = lv_end_date
+                iv_order_cid     = lv_order_cid
+      IMPORTING ev_order_uuid    = lv_new_order_uuid
+                ev_failed        = lv_failed ).
+
+    IF lv_failed = abap_true.
+      APPEND VALUE #( %tky = ls_planned-%tky ) TO failed-plannedorder.
+      APPEND VALUE #(
+        %tky = ls_planned-%tky
+        %msg = new_message(
+                 id       = zcl_zauto_pp_helper=>msgid
+                 number   = '038'
+                 severity = if_abap_behv_message=>severity-error
+                 v1       = ls_planned-MaterialCode )
+      ) TO reported-plannedorder.
+      CONTINUE.
+    ENDIF.
+
+    create_operation(
+      EXPORTING iv_order_uuid  = lv_new_order_uuid
+                iv_op_name     = lv_op_name
+                iv_op_type     = lv_op_type
+                iv_wc_uuid     = ls_wc-workcenter_uuid
+                iv_mch_uuid    = lv_mch_uuid
+                iv_start_date  = ls_planned-SuggestedStartDate
+                iv_end_date    = lv_end_date
+                iv_planned_dur = lv_planned_dur
+                iv_cap_pct     = lv_cap_pct
+                iv_op_cid      = lv_op_cid
+      IMPORTING ev_failed      = lv_failed ).
+
+    IF lv_failed = abap_true.
+      APPEND VALUE #( %tky = ls_planned-%tky ) TO failed-plannedorder.
+      APPEND VALUE #(
+        %tky = ls_planned-%tky
+        %msg = new_message(
+                 id       = zcl_zauto_pp_helper=>msgid
+                 number   = '039'
+                 severity = if_abap_behv_message=>severity-error
+                 v1       = ls_planned-MaterialCode )
+      ) TO reported-plannedorder.
+      CONTINUE.
+    ENDIF.
+
+    DATA lv_material_cost TYPE decfloat34.
+    DATA lv_bom_found     TYPE abap_bool.
+
+    explode_bom_for_order(
+      EXPORTING iv_material_uuid = ls_planned-MaterialUuid
+                iv_material_code = ls_planned-MaterialCode
+                iv_order_uuid    = lv_new_order_uuid
+                iv_plan_uuid     = lv_plan_uuid
+                iv_quantity      = ls_planned-PlannedQuantity
+      IMPORTING ev_material_cost = lv_material_cost
+                ev_bom_found     = lv_bom_found ).
+
+    IF lv_bom_found = abap_false.
+      APPEND VALUE #(
+        %tky = ls_planned-%tky
+        %msg = new_message(
+                 id       = zcl_zauto_pp_helper=>msgid
+                 number   = '035'
+                 severity = if_abap_behv_message=>severity-warning
+                 v1       = ls_planned-MaterialCode )
+      ) TO reported-plannedorder.
+    ENDIF.
+
+
+    DATA(ls_existing_cost) = VALUE ty_existing_cost(
+      lt_existing_costs[ plan_uuid = lv_plan_uuid ]
+      OPTIONAL ).
+
+    create_cost_estimate(
+      EXPORTING iv_plan_uuid     = lv_plan_uuid
+                iv_material_uuid = ls_planned-MaterialUuid
+                iv_material_code = ls_planned-MaterialCode
+                iv_material_cost = lv_material_cost
+                iv_labor_cost    = lv_labor_cost
+                iv_cid           = |CID_COST_{ ls_planned-PlannedOrderUuid }|
+                is_existing      = ls_existing_cost ).
+
+
+    MODIFY ENTITIES OF ZAUTO_R_PlannedOrder IN LOCAL MODE
+      ENTITY PlannedOrder
+        UPDATE FIELDS ( Status ProductionOrderUuid )
+        WITH VALUE #( (
+          %tky                = ls_planned-%tky
+          Status              = zif_zauto_pp_const=>planned_status-converted
+          ProductionOrderUuid = lv_new_order_uuid
+        ) ).
+
+    APPEND VALUE #(
+      %tky = ls_planned-%tky
+      %msg = new_message(
+               id       = zcl_zauto_pp_helper=>msgid
+               number   = '094'
+               severity = if_abap_behv_message=>severity-success
+               v1       = lv_op_name
+               v2       = |{ lv_duration }|
+               v3       = |{ lv_days_needed }|
+               v4       = |{ lv_cap_pct }| )
+    ) TO reported-plannedorder.
+
+  ENDLOOP.
+
+ENDMETHOD.
+ENDCLASS.

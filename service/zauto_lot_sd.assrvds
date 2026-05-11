@@ -1,0 +1,5 @@
+@EndUserText.label: 'Lot Tracking Service Definition'
+define service ZAUTO_LOT_SD {
+  expose ZAUTO_C_LotMaster   as LotMaster;
+  expose ZAUTO_C_LotMovement as LotMovement;
+}

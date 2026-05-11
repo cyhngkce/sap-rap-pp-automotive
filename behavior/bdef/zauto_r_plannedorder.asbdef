@@ -1,0 +1,61 @@
+managed implementation in class zbp_zauto_r_plannedorder unique;
+strict ( 2 );
+with draft;
+
+define behavior for ZAUTO_R_PlannedOrder alias PlannedOrder
+persistent table zauto_pp_planned
+draft table zauto_pp_plan_d
+etag master LocalLastChangedAt
+lock master total etag LastChangedAt
+authorization master ( global )
+{
+  create;
+  update;
+  delete;
+
+  field ( numbering : managed, readonly ) PlannedOrderUuid;
+  field ( mandatory ) SuggestedStartDate, SuggestedEndDate;
+
+  field ( readonly ) PlannedOrderNumber, DemandUuid,
+                     MrpRunUuid, MaterialUuid, MaterialCode,
+                     PlannedQuantity, PlannedUom;
+
+  static action runMRP parameter zauto_s_mrp_param;
+
+  action convertToOrder;
+
+  determination setPlannedOrderNumber on modify { create; }
+
+  validation validateQuantity on save { create; update; }
+
+  draft action Edit;
+  draft action Activate optimized;
+  draft action Discard;
+  draft action Resume;
+  draft determine action Prepare
+  {
+    validation validateQuantity;
+  }
+
+  mapping for zauto_pp_planned corresponding
+  {
+    PlannedOrderUuid     = planned_order_uuid;
+    PlannedOrderNumber   = planned_order_number;
+    DemandUuid           = demand_uuid;
+    MrpRunUuid           = mrp_run_uuid;
+    MaterialUuid         = material_uuid;
+    MaterialCode         = material_code;
+    PlannedQuantity      = planned_quantity;
+    PlannedUom           = planned_uom;
+    SuggestedStartDate   = suggested_start_date;
+    SuggestedEndDate     = suggested_end_date;
+    Status               = status;
+    ProductionOrderUuid  = production_order_uuid;
+    Notes                = notes;
+    CreatedBy            = created_by;
+    CreatedAt            = created_at;
+    LastChangedBy        = last_changed_by;
+    LastChangedAt        = last_changed_at;
+    LocalLastChangedAt   = local_last_changed_at;
+  }
+}

@@ -1,0 +1,1637 @@
+CLASS lhc_ProductPlan DEFINITION INHERITING FROM cl_abap_behavior_handler.
+  PRIVATE SECTION.
+
+    METHODS get_instance_features FOR INSTANCE FEATURES
+      IMPORTING keys REQUEST requested_features FOR ProductPlan RESULT result.
+
+    METHODS get_global_authorizations FOR GLOBAL AUTHORIZATION
+      IMPORTING REQUEST requested_authorizations FOR ProductPlan RESULT result.
+
+    METHODS approve FOR MODIFY
+      IMPORTING keys FOR ACTION ProductPlan~approve.
+
+    METHODS reject FOR MODIFY
+      IMPORTING keys FOR ACTION ProductPlan~reject.
+
+    METHODS startProduction FOR MODIFY
+      IMPORTING keys FOR ACTION ProductPlan~startProduction.
+
+    METHODS submitForApproval FOR MODIFY
+      IMPORTING keys FOR ACTION ProductPlan~submitForApproval.
+
+    METHODS generatePlanNumber FOR DETERMINE ON MODIFY
+      IMPORTING keys FOR ProductPlan~generatePlanNumber.
+
+    METHODS setDefaultStatus FOR DETERMINE ON MODIFY
+      IMPORTING keys FOR ProductPlan~setDefaultStatus.
+
+    METHODS validateMandatoryFields FOR VALIDATE ON SAVE
+      IMPORTING keys FOR ProductPlan~validateMandatoryFields.
+
+    METHODS validateStatusTransition FOR VALIDATE ON SAVE
+      IMPORTING keys FOR ProductPlan~validateStatusTransition.
+    METHODS cancelPlan FOR MODIFY
+      IMPORTING keys FOR ACTION ProductPlan~cancelPlan.
+
+    METHODS completeProduction FOR MODIFY
+      IMPORTING keys FOR ACTION ProductPlan~completeProduction.
+
+    METHODS consume_components
+      IMPORTING iv_plan_uuid    TYPE sysuuid_x16
+                iv_movement_date TYPE d
+                iv_movement_time TYPE t
+      EXPORTING ev_failed       TYPE abap_bool.
+
+    TYPES: BEGIN OF ty_stock_map,
+             material_uuid     TYPE zauto_pp_stock-material_uuid,
+             stock_uuid        TYPE zauto_pp_stock-stock_uuid,
+             total_quantity    TYPE zauto_pp_stock-total_quantity,
+             reserved_quantity TYPE zauto_pp_stock-reserved_quantity,
+             free_quantity     TYPE zauto_pp_stock-free_quantity,
+           END OF ty_stock_map,
+           tt_stock_map TYPE SORTED TABLE OF ty_stock_map
+                            WITH UNIQUE KEY material_uuid.
+
+    METHODS update_finished_stock
+      IMPORTING iv_material_uuid  TYPE sysuuid_x16
+                iv_material_code  TYPE c
+                iv_quantity       TYPE p
+                iv_uom            TYPE c
+                iv_movement_date  TYPE d
+                it_stock_map      TYPE tt_stock_map
+      EXPORTING ev_failed         TYPE abap_bool.
+
+ENDCLASS.
+
+CLASS lhc_ProductPlan IMPLEMENTATION.
+
+  METHOD get_global_authorizations.
+    result-%create = if_abap_behv=>auth-allowed.
+    result-%update = if_abap_behv=>auth-allowed.
+    result-%delete = if_abap_behv=>auth-allowed.
+    result-%action-approve          = if_abap_behv=>auth-allowed.
+    result-%action-reject           = if_abap_behv=>auth-allowed.
+    result-%action-submitForApproval = if_abap_behv=>auth-allowed.
+    result-%action-startProduction  = if_abap_behv=>auth-allowed.
+    result-%action-completeProduction = if_abap_behv=>auth-allowed.
+    result-%action-cancelPlan          = if_abap_behv=>auth-allowed.
+  ENDMETHOD.
+
+  METHOD get_instance_features.
+    READ ENTITIES OF ZAUTO_R_PROD IN LOCAL MODE
+      ENTITY ProductPlan
+        FIELDS ( Status )
+        WITH CORRESPONDING #( keys )
+      RESULT DATA(lt_plans).
+
+    result = VALUE #( FOR ls_plan IN lt_plans
+      ( %tky                          = ls_plan-%tky
+
+        %action-submitForApproval     = COND #(
+          WHEN ls_plan-Status = zif_zauto_pp_const=>plan_status-new      OR
+               ls_plan-Status = zif_zauto_pp_const=>plan_status-rejected
+          THEN if_abap_behv=>fc-o-enabled
+          ELSE if_abap_behv=>fc-o-disabled )
+
+        %action-approve               = COND #(
+          WHEN ls_plan-Status = zif_zauto_pp_const=>plan_status-in_review
+          THEN if_abap_behv=>fc-o-enabled
+          ELSE if_abap_behv=>fc-o-disabled )
+
+        %action-reject                = COND #(
+          WHEN ls_plan-Status = zif_zauto_pp_const=>plan_status-in_review
+          THEN if_abap_behv=>fc-o-enabled
+          ELSE if_abap_behv=>fc-o-disabled )
+
+        %action-startProduction       = COND #(
+          WHEN ls_plan-Status = zif_zauto_pp_const=>plan_status-approved
+          THEN if_abap_behv=>fc-o-enabled
+          ELSE if_abap_behv=>fc-o-disabled )
+
+        %action-completeProduction    = COND #(
+          WHEN ls_plan-Status = zif_zauto_pp_const=>plan_status-in_production
+          THEN if_abap_behv=>fc-o-enabled
+          ELSE if_abap_behv=>fc-o-disabled )
+
+
+        %action-cancelPlan            = COND #(
+          WHEN ls_plan-Status = zif_zauto_pp_const=>plan_status-in_production OR
+               ls_plan-Status = zif_zauto_pp_const=>plan_status-completed     OR
+               ls_plan-Status = zif_zauto_pp_const=>plan_status-cancelled
+          THEN if_abap_behv=>fc-o-disabled
+          ELSE if_abap_behv=>fc-o-enabled )
+
+      ) ).
+  ENDMETHOD.
+METHOD approve.
+  DATA(lv_uname) = cl_abap_context_info=>get_user_technical_name( ).
+
+  TYPES: BEGIN OF ty_reserv,
+           reservation_uuid  TYPE zauto_pp_reserv-reservation_uuid,
+           plan_uuid         TYPE zauto_pp_reserv-plan_uuid,
+           material_uuid     TYPE zauto_pp_reserv-material_uuid,
+           material_code     TYPE zauto_pp_reserv-material_code,
+           reserved_quantity TYPE zauto_pp_reserv-reserved_quantity,
+           reserved_uom      TYPE zauto_pp_reserv-reserved_uom,
+         END OF ty_reserv,
+         BEGIN OF ty_stock,
+           stock_uuid        TYPE zauto_pp_stock-stock_uuid,
+           material_uuid     TYPE zauto_pp_stock-material_uuid,
+           material_code     TYPE zauto_pp_stock-material_code,
+           free_quantity     TYPE zauto_pp_stock-free_quantity,
+           reserved_quantity TYPE zauto_pp_stock-reserved_quantity,
+           stock_uom         TYPE zauto_pp_stock-stock_uom,
+         END OF ty_stock,
+         BEGIN OF ty_order,
+           order_uuid TYPE zauto_pp_order-order_uuid,
+           plan_uuid  TYPE zauto_pp_order-plan_uuid,
+         END OF ty_order,
+         BEGIN OF ty_ops,
+           operation_uuid TYPE zauto_pp_oprtn-operation_uuid,
+           order_uuid     TYPE zauto_pp_oprtn-order_uuid,
+           plan_uuid      TYPE zauto_pp_oprtn-plan_uuid,
+         END OF ty_ops.
+
+  DATA lt_all_reserv TYPE SORTED TABLE OF ty_reserv WITH NON-UNIQUE KEY plan_uuid.
+  DATA lt_all_stocks TYPE SORTED TABLE OF ty_stock  WITH NON-UNIQUE KEY material_uuid.
+  DATA lt_all_orders TYPE SORTED TABLE OF ty_order  WITH NON-UNIQUE KEY plan_uuid.
+  DATA lt_all_ops    TYPE SORTED TABLE OF ty_ops    WITH NON-UNIQUE KEY order_uuid.
+
+  DATA lt_reserv_upd TYPE TABLE FOR UPDATE ZAUTO_R_PROD\\StockReservation.
+  DATA lt_stock_upd  TYPE TABLE FOR UPDATE ZAUTO_R_StockLedger\\StockLedger.
+  DATA lt_order_upd  TYPE TABLE FOR UPDATE ZAUTO_R_PROD\\ProdOrder.
+  DATA lt_op_upd     TYPE TABLE FOR UPDATE ZAUTO_R_PROD\\Operation.
+  DATA lt_plan_upd   TYPE TABLE FOR UPDATE ZAUTO_R_PROD.
+
+  TYPES: BEGIN OF ty_stock_delta,
+           stock_uuid     TYPE zauto_pp_stock-stock_uuid,
+           reserved_delta TYPE zauto_pp_stock-reserved_quantity,
+         END OF ty_stock_delta.
+  DATA lt_stock_deltas TYPE SORTED TABLE OF ty_stock_delta WITH UNIQUE KEY stock_uuid.
+
+  READ ENTITIES OF ZAUTO_R_PROD IN LOCAL MODE
+    ENTITY ProductPlan
+      FIELDS ( Status PlanUuid )
+      WITH CORRESPONDING #( keys )
+    RESULT DATA(lt_plans).
+
+  DATA lt_plan_range TYPE RANGE OF sysuuid_x16.
+  LOOP AT lt_plans INTO DATA(ls_plan_check).
+    IF ls_plan_check-Status = zif_zauto_pp_const=>plan_status-in_review.
+      APPEND VALUE #( sign = 'I' option = 'EQ' low = ls_plan_check-PlanUuid )
+        TO lt_plan_range.
+    ENDIF.
+  ENDLOOP.
+
+  IF lt_plan_range IS NOT INITIAL.
+
+    SELECT reservation_uuid, plan_uuid, material_uuid, material_code,
+           reserved_quantity, reserved_uom
+      FROM zauto_pp_reserv
+      WHERE plan_uuid IN @lt_plan_range
+        AND status    = @zif_zauto_pp_const=>reserv_status-pending
+      INTO TABLE @lt_all_reserv.
+
+    DATA lt_mat_range TYPE RANGE OF sysuuid_x16.
+    lt_mat_range = VALUE #( FOR ls IN lt_all_reserv
+                            ( sign = 'I' option = 'EQ' low = ls-material_uuid ) ).
+
+    SELECT stock_uuid, material_uuid, material_code,
+           free_quantity, reserved_quantity, stock_uom
+      FROM zauto_pp_stock
+      WHERE material_uuid IN @lt_mat_range
+      INTO TABLE @lt_all_stocks.
+
+    SELECT order_uuid, plan_uuid
+      FROM zauto_pp_order
+      WHERE plan_uuid IN @lt_plan_range
+      INTO TABLE @lt_all_orders.
+
+    SELECT operation_uuid, order_uuid, plan_uuid
+      FROM zauto_pp_oprtn
+      WHERE plan_uuid IN @lt_plan_range
+      INTO TABLE @lt_all_ops.
+
+  ENDIF.
+
+  DATA lv_approved_at TYPE abp_creation_tstmpl.
+  GET TIME STAMP FIELD lv_approved_at.
+
+  LOOP AT lt_plans INTO DATA(ls_plan).
+    DATA(lv_stock_ok) = abap_true.
+
+    IF ls_plan-Status <> zif_zauto_pp_const=>plan_status-in_review.
+      APPEND VALUE #( %tky = ls_plan-%tky ) TO failed-productplan.
+      APPEND VALUE #(
+        %tky = ls_plan-%tky
+        %msg = new_message(
+                 id       = zcl_zauto_pp_helper=>msgid
+                 number   = '012'
+                 severity = if_abap_behv_message=>severity-error )
+      ) TO reported-productplan.
+      CONTINUE.
+    ENDIF.
+
+    DATA(lt_reservations) = FILTER #( lt_all_reserv USING KEY primary_key
+                                      WHERE plan_uuid = ls_plan-PlanUuid ).
+
+    LOOP AT lt_reservations INTO DATA(ls_reserv).
+      DATA(lv_free_qty) = VALUE zauto_pp_stock-free_quantity(
+        lt_all_stocks[ material_uuid = ls_reserv-material_uuid ]-free_quantity
+        OPTIONAL ).
+
+      IF lv_free_qty < ls_reserv-reserved_quantity.
+        lv_stock_ok = abap_false.
+        APPEND VALUE #( %tky = ls_plan-%tky ) TO failed-productplan.
+        APPEND VALUE #(
+          %tky = ls_plan-%tky
+          %msg = new_message(
+                   id       = zcl_zauto_pp_helper=>msgid
+                   number   = '050'
+                   severity = if_abap_behv_message=>severity-error
+                   v1       = ls_reserv-material_code
+                   v2       = |{ ls_reserv-reserved_quantity } { ls_reserv-reserved_uom }|
+                   v3       = |{ lv_free_qty } { ls_reserv-reserved_uom }| )
+        ) TO reported-productplan.
+      ENDIF.
+    ENDLOOP.
+
+    IF lv_stock_ok = abap_false.
+      CONTINUE.
+    ENDIF.
+
+    LOOP AT lt_reservations INTO ls_reserv.
+      APPEND VALUE #(
+        %key-ReservationUuid = ls_reserv-reservation_uuid
+        Status               = zif_zauto_pp_const=>reserv_status-reserved
+        %control-Status      = if_abap_behv=>mk-on
+      ) TO lt_reserv_upd.
+    ENDLOOP.
+
+    LOOP AT lt_reservations INTO ls_reserv.
+      DATA(ls_stock) = VALUE #(
+        lt_all_stocks[ material_uuid = ls_reserv-material_uuid ]
+        OPTIONAL ).
+
+      IF ls_stock-stock_uuid IS INITIAL.
+        CONTINUE.
+      ENDIF.
+
+      ASSIGN lt_stock_deltas[ stock_uuid = ls_stock-stock_uuid ] TO FIELD-SYMBOL(<delta>).
+      IF sy-subrc = 0.
+        <delta>-reserved_delta = <delta>-reserved_delta + ls_reserv-reserved_quantity.
+      ELSE.
+        INSERT VALUE #(
+          stock_uuid     = ls_stock-stock_uuid
+          reserved_delta = ls_reserv-reserved_quantity
+        ) INTO TABLE lt_stock_deltas.
+      ENDIF.
+    ENDLOOP.
+
+    DATA(lt_orders_for_plan) = FILTER #( lt_all_orders USING KEY primary_key
+                                         WHERE plan_uuid = ls_plan-PlanUuid ).
+
+    LOOP AT lt_orders_for_plan INTO DATA(ls_order).
+      APPEND VALUE #(
+        %key-OrderUuid  = ls_order-order_uuid
+        Status          = zif_zauto_pp_const=>order_status-approved
+        %control-Status = if_abap_behv=>mk-on
+      ) TO lt_order_upd.
+
+      LOOP AT lt_all_ops INTO DATA(ls_op)
+        WHERE order_uuid = ls_order-order_uuid.
+        APPEND VALUE #(
+          %key-OperationUuid = ls_op-operation_uuid
+          Status             = zif_zauto_pp_const=>operation_status-approved
+          %control-Status    = if_abap_behv=>mk-on
+        ) TO lt_op_upd.
+      ENDLOOP.
+    ENDLOOP.
+
+    APPEND VALUE #(
+      %tky       = ls_plan-%tky
+      Status     = zif_zauto_pp_const=>plan_status-approved
+      ApprovedBy = lv_uname
+      ApprovedAt = lv_approved_at
+      %control-Status     = if_abap_behv=>mk-on
+      %control-ApprovedBy = if_abap_behv=>mk-on
+      %control-ApprovedAt = if_abap_behv=>mk-on
+    ) TO lt_plan_upd.
+
+  ENDLOOP.
+
+  LOOP AT lt_stock_deltas ASSIGNING FIELD-SYMBOL(<d>).
+    DATA(ls_stock_now) = VALUE #(
+      lt_all_stocks[ stock_uuid = <d>-stock_uuid ]
+      OPTIONAL ).
+
+    APPEND VALUE #(
+      %key-StockUuid            = <d>-stock_uuid
+      ReservedQuantity          = ls_stock_now-reserved_quantity + <d>-reserved_delta
+      FreeQuantity              = ls_stock_now-free_quantity     - <d>-reserved_delta
+      LastMovementDate          = cl_abap_context_info=>get_system_date( )
+      %control-ReservedQuantity = if_abap_behv=>mk-on
+      %control-FreeQuantity     = if_abap_behv=>mk-on
+      %control-LastMovementDate = if_abap_behv=>mk-on
+    ) TO lt_stock_upd.
+  ENDLOOP.
+
+  IF lt_reserv_upd IS NOT INITIAL.
+    MODIFY ENTITIES OF ZAUTO_R_PROD IN LOCAL MODE
+      ENTITY StockReservation
+        UPDATE FIELDS ( Status )
+        WITH lt_reserv_upd.
+  ENDIF.
+
+  IF lt_stock_upd IS NOT INITIAL.
+    MODIFY ENTITIES OF ZAUTO_R_StockLedger
+      ENTITY StockLedger
+        UPDATE FIELDS ( ReservedQuantity FreeQuantity LastMovementDate )
+        WITH lt_stock_upd.
+  ENDIF.
+
+  IF lt_order_upd IS NOT INITIAL.
+    MODIFY ENTITIES OF ZAUTO_R_PROD IN LOCAL MODE
+      ENTITY ProdOrder
+        UPDATE FIELDS ( Status )
+        WITH lt_order_upd.
+  ENDIF.
+
+  IF lt_op_upd IS NOT INITIAL.
+    MODIFY ENTITIES OF ZAUTO_R_PROD IN LOCAL MODE
+      ENTITY Operation
+        UPDATE FIELDS ( Status )
+        WITH lt_op_upd.
+  ENDIF.
+
+  IF lt_plan_upd IS NOT INITIAL.
+    MODIFY ENTITIES OF ZAUTO_R_PROD IN LOCAL MODE
+      ENTITY ProductPlan
+        UPDATE FIELDS ( Status ApprovedBy ApprovedAt )
+        WITH lt_plan_upd.
+  ENDIF.
+
+ENDMETHOD.
+METHOD reject.
+  DATA lt_plan_upd TYPE TABLE FOR UPDATE ZAUTO_R_PROD.
+  DATA lv_reason   TYPE string.
+
+  READ ENTITIES OF ZAUTO_R_PROD IN LOCAL MODE
+    ENTITY ProductPlan
+      FIELDS ( Status )
+      WITH CORRESPONDING #( keys )
+    RESULT DATA(lt_plans).
+
+  LOOP AT lt_plans INTO DATA(ls_plan).
+    CLEAR lv_reason.
+
+    IF ls_plan-Status <> zif_zauto_pp_const=>plan_status-in_review.
+      APPEND VALUE #( %tky = ls_plan-%tky ) TO failed-productplan.
+      APPEND VALUE #(
+        %tky = ls_plan-%tky
+        %msg = new_message(
+                 id       = zcl_zauto_pp_helper=>msgid
+                 number   = '012'
+                 severity = if_abap_behv_message=>severity-error )
+      ) TO reported-productplan.
+      CONTINUE.
+    ENDIF.
+
+    LOOP AT keys ASSIGNING FIELD-SYMBOL(<ls_key>)
+      USING KEY entity
+      WHERE PlanUuid = ls_plan-PlanUuid.
+      lv_reason = <ls_key>-%param-rejection_reason.
+      EXIT.
+    ENDLOOP.
+
+    IF lv_reason IS INITIAL.
+      APPEND VALUE #( %tky = ls_plan-%tky ) TO failed-productplan.
+      APPEND VALUE #(
+        %tky                     = ls_plan-%tky
+        %msg                     = new_message(
+                                     id       = zcl_zauto_pp_helper=>msgid
+                                     number   = '016'
+                                     severity = if_abap_behv_message=>severity-error
+                                     v1       = 'Reddetme sebebi' )
+        %element-RejectionReason = if_abap_behv=>mk-on
+      ) TO reported-productplan.
+      CONTINUE.
+    ENDIF.
+
+    APPEND VALUE #(
+      %tky                      = ls_plan-%tky
+      Status                    = zif_zauto_pp_const=>plan_status-rejected
+      RejectionReason           = lv_reason
+      %control-Status           = if_abap_behv=>mk-on
+      %control-RejectionReason  = if_abap_behv=>mk-on
+    ) TO lt_plan_upd.
+
+  ENDLOOP.
+
+  IF lt_plan_upd IS NOT INITIAL.
+    MODIFY ENTITIES OF ZAUTO_R_PROD IN LOCAL MODE
+      ENTITY ProductPlan
+        UPDATE FIELDS ( Status RejectionReason )
+        WITH lt_plan_upd.
+  ENDIF.
+
+ENDMETHOD.
+
+METHOD startProduction.
+
+    READ ENTITIES OF ZAUTO_R_PROD IN LOCAL MODE
+      ENTITY ProductPlan
+        FIELDS ( PlanUuid Status MaterialUuid MaterialCode )
+        WITH CORRESPONDING #( keys )
+      RESULT DATA(lt_plans).
+
+    DATA(lv_date) = cl_abap_context_info=>get_system_date( ).
+    DATA(lv_time) = cl_abap_context_info=>get_system_time( ).
+
+    DATA lt_all_stocks TYPE tt_stock_map.
+
+  DATA lt_approved_plan_range TYPE RANGE OF sysuuid_x16.
+  LOOP AT lt_plans INTO DATA(ls_pre).
+    IF ls_pre-Status = zif_zauto_pp_const=>plan_status-approved.
+      APPEND VALUE #( sign = 'I' option = 'EQ' low = ls_pre-PlanUuid )
+        TO lt_approved_plan_range.
+    ENDIF.
+  ENDLOOP.
+
+  IF lt_approved_plan_range IS NOT INITIAL.
+    SELECT DISTINCT material_uuid
+      FROM zauto_pp_order
+      WHERE plan_uuid IN @lt_approved_plan_range
+      INTO TABLE @DATA(lt_mat_uuids).
+
+    IF lt_mat_uuids IS NOT INITIAL.
+      DATA lt_mat_range TYPE RANGE OF sysuuid_x16.
+      lt_mat_range = VALUE #( FOR ls IN lt_mat_uuids
+                              ( sign = 'I' option = 'EQ' low = ls-material_uuid ) ).
+
+      SELECT material_uuid, stock_uuid, total_quantity,
+             reserved_quantity, free_quantity
+        FROM zauto_pp_stock
+        WHERE material_uuid IN @lt_mat_range
+        INTO CORRESPONDING FIELDS OF TABLE @lt_all_stocks.
+    ENDIF.
+  ENDIF.
+
+    LOOP AT lt_plans INTO DATA(ls_plan).
+
+      IF ls_plan-Status <> zif_zauto_pp_const=>plan_status-approved.
+        APPEND VALUE #( %tky = ls_plan-%tky ) TO failed-productplan.
+        APPEND VALUE #(
+          %tky = ls_plan-%tky
+          %msg = new_message(
+                   id       = zcl_zauto_pp_helper=>msgid
+                   number   = '013'
+                   severity = if_abap_behv_message=>severity-error )
+        ) TO reported-productplan.
+        CONTINUE.
+      ENDIF.
+
+      SELECT order_uuid, order_number, material_uuid, material_code,
+             order_quantity, order_uom, plan_uuid
+        FROM zauto_pp_order
+        WHERE plan_uuid = @ls_plan-PlanUuid
+        INTO TABLE @DATA(lt_db_orders).
+
+      IF lt_db_orders IS INITIAL.
+        APPEND VALUE #( %tky = ls_plan-%tky ) TO failed-productplan.
+        APPEND VALUE #(
+          %tky = ls_plan-%tky
+          %msg = new_message(
+                   id       = zcl_zauto_pp_helper=>msgid
+                   number   = '020'
+                   severity = if_abap_behv_message=>severity-error )
+        ) TO reported-productplan.
+        CONTINUE.
+      ENDIF.
+
+      SELECT operation_uuid, order_uuid
+        FROM zauto_pp_oprtn
+        WHERE plan_uuid = @ls_plan-PlanUuid
+        INTO TABLE @DATA(lt_operations).
+
+      consume_components(
+        EXPORTING iv_plan_uuid     = ls_plan-PlanUuid
+                  iv_movement_date = lv_date
+                  iv_movement_time = lv_time
+        IMPORTING ev_failed        = DATA(lv_consume_failed) ).
+
+      IF lv_consume_failed = abap_true.
+        APPEND VALUE #( %tky = ls_plan-%tky ) TO failed-productplan.
+        APPEND VALUE #(
+          %tky = ls_plan-%tky
+          %msg = new_message(
+                   id       = zcl_zauto_pp_helper=>msgid
+                   number   = '081'
+                   severity = if_abap_behv_message=>severity-error )
+        ) TO reported-productplan.
+        CONTINUE.
+      ENDIF.
+
+      DATA lt_order_upd TYPE TABLE FOR UPDATE ZAUTO_R_PROD\\ProdOrder.
+      DATA lt_op_upd    TYPE TABLE FOR UPDATE ZAUTO_R_PROD\\Operation.
+      CLEAR: lt_order_upd, lt_op_upd.
+
+      DATA lt_lot_create TYPE TABLE FOR CREATE ZAUTO_R_LotMaster\\LotMaster.
+      DATA lt_failed_materials TYPE TABLE OF zauto_pp_lot-material_code.
+      CLEAR lt_failed_materials.
+
+      LOOP AT lt_db_orders INTO DATA(ls_order).
+        DATA(lv_idx) = sy-tabix.
+        DATA(lv_lot_cid) = |CID_LOT_{ ls_order-order_uuid }|.
+
+        APPEND VALUE #(
+          %cid                 = lv_lot_cid
+          MaterialUuid         = ls_order-material_uuid
+          MaterialCode         = ls_order-material_code
+          OrderUuid            = ls_order-order_uuid
+          PlanUuid             = ls_order-plan_uuid
+          %control-MaterialUuid    = if_abap_behv=>mk-on
+          %control-MaterialCode    = if_abap_behv=>mk-on
+          %control-OrderUuid       = if_abap_behv=>mk-on
+          %control-PlanUuid        = if_abap_behv=>mk-on
+          Quantity             = ls_order-order_quantity
+          %control-Quantity        = if_abap_behv=>mk-on
+          LotUom               = ls_order-order_uom
+          %control-LotUom          = if_abap_behv=>mk-on
+          ProductionDate       = lv_date
+          %control-ProductionDate  = if_abap_behv=>mk-on
+          ExpiryDate           = lv_date + zif_zauto_pp_const=>defaults-lot_expiry_days
+          %control-ExpiryDate      = if_abap_behv=>mk-on
+          Status               = zif_zauto_pp_const=>lot_status-active
+          %control-Status          = if_abap_behv=>mk-on
+        ) TO lt_lot_create.
+      ENDLOOP.
+
+      MODIFY ENTITIES OF ZAUTO_R_LotMaster
+        ENTITY LotMaster
+          CREATE FIELDS ( MaterialUuid MaterialCode OrderUuid PlanUuid
+                          Quantity LotUom ProductionDate ExpiryDate Status )
+          WITH lt_lot_create
+        MAPPED DATA(ls_lot_mapped)
+        FAILED DATA(ls_lot_failed)
+        REPORTED DATA(ls_lot_reported).
+
+      IF ls_lot_failed-lotmaster IS NOT INITIAL.
+        APPEND VALUE #( %tky = ls_plan-%tky ) TO failed-productplan.
+        APPEND VALUE #(
+          %tky = ls_plan-%tky
+          %msg = new_message(
+                   id       = zcl_zauto_pp_helper=>msgid
+                   number   = '081'
+                   severity = if_abap_behv_message=>severity-error )
+        ) TO reported-productplan.
+        CONTINUE.
+      ENDIF.
+
+      DATA lt_movement_create TYPE TABLE FOR CREATE ZAUTO_R_LotMaster\_Movement.
+
+      LOOP AT lt_db_orders INTO ls_order.
+        DATA(lv_cid) = |CID_LOT_{ ls_order-order_uuid }|.
+        READ TABLE ls_lot_mapped-lotmaster
+          INTO DATA(ls_lot_map)
+          WITH KEY %cid = lv_cid.
+        IF sy-subrc <> 0.
+          CONTINUE.
+        ENDIF.
+
+        DATA(lv_new_lot_uuid) = ls_lot_map-LotUuid.
+
+        APPEND VALUE #(
+          %key-OrderUuid  = ls_order-order_uuid
+          LotUuid         = lv_new_lot_uuid
+          ActualStartDate = lv_date
+          Status          = zif_zauto_pp_const=>order_status-in_production
+        ) TO lt_order_upd.
+
+        LOOP AT lt_operations INTO DATA(ls_op)
+          WHERE order_uuid = ls_order-order_uuid.
+          APPEND VALUE #(
+            %key-OperationUuid = ls_op-operation_uuid
+            Status             = zif_zauto_pp_const=>operation_status-in_production
+            ActualStartDate    = lv_date
+          ) TO lt_op_upd.
+        ENDLOOP.
+
+        APPEND VALUE #(
+          %key-LotUuid           = lv_new_lot_uuid
+          %target = VALUE #( (
+            %cid                  = |CID_MOV_{ ls_order-order_uuid }|
+            MaterialUuid          = ls_order-material_uuid
+            MaterialCode          = ls_order-material_code
+            MovementType          = zif_zauto_pp_const=>movement_type-produced
+            MovementDate          = lv_date
+            MovementTime          = lv_time
+            MovementQuantity      = ls_order-order_quantity
+            MovementUom           = ls_order-order_uom
+            ReferenceUuid         = ls_order-order_uuid
+            %control-MaterialUuid     = if_abap_behv=>mk-on
+            %control-MaterialCode     = if_abap_behv=>mk-on
+            %control-MovementType     = if_abap_behv=>mk-on
+            %control-MovementDate     = if_abap_behv=>mk-on
+            %control-MovementTime     = if_abap_behv=>mk-on
+            %control-MovementQuantity = if_abap_behv=>mk-on
+            %control-MovementUom      = if_abap_behv=>mk-on
+            %control-ReferenceUuid    = if_abap_behv=>mk-on
+          ) )
+        ) TO lt_movement_create.
+
+        update_finished_stock(
+          EXPORTING iv_material_uuid  = ls_order-material_uuid
+                    iv_material_code  = ls_order-material_code
+                    iv_quantity       = ls_order-order_quantity
+                    iv_uom            = ls_order-order_uom
+                    iv_movement_date  = lv_date
+                    it_stock_map      = lt_all_stocks
+          IMPORTING ev_failed         = DATA(lv_stock_failed) ).
+
+        IF lv_stock_failed = abap_true.
+          APPEND ls_order-material_code TO lt_failed_materials.
+        ENDIF.
+      ENDLOOP.
+
+      IF lt_failed_materials IS NOT INITIAL.
+        APPEND VALUE #(
+          %tky = ls_plan-%tky
+          %msg = new_message(
+                   id       = zcl_zauto_pp_helper=>msgid
+                   number   = '092'
+                   severity = if_abap_behv_message=>severity-warning
+                   v1       = |{ lines( lt_failed_materials ) }| )
+        ) TO reported-productplan.
+      ENDIF.
+
+      MODIFY ENTITIES OF ZAUTO_R_LotMaster
+        ENTITY LotMaster
+          CREATE BY \_Movement
+          FIELDS ( MaterialUuid MaterialCode MovementType
+                   MovementDate MovementTime MovementQuantity
+                   MovementUom ReferenceUuid )
+          WITH lt_movement_create.
+
+      MODIFY ENTITIES OF ZAUTO_R_PROD IN LOCAL MODE
+        ENTITY ProdOrder
+          UPDATE FIELDS ( LotUuid ActualStartDate Status )
+          WITH lt_order_upd.
+
+      MODIFY ENTITIES OF ZAUTO_R_PROD IN LOCAL MODE
+        ENTITY Operation
+          UPDATE FIELDS ( Status ActualStartDate )
+          WITH lt_op_upd.
+
+      MODIFY ENTITIES OF ZAUTO_R_PROD IN LOCAL MODE
+        ENTITY ProductPlan
+          UPDATE FIELDS ( Status )
+          WITH VALUE #( (
+            %tky   = ls_plan-%tky
+            Status = zif_zauto_pp_const=>plan_status-in_production
+          ) ).
+
+      SELECT SINGLE cost_uuid
+        FROM zauto_pp_cost
+        WHERE plan_uuid = @ls_plan-PlanUuid
+        INTO @DATA(lv_cost_uuid).
+
+      IF sy-subrc = 0.
+        MODIFY ENTITIES OF ZAUTO_R_PROD IN LOCAL MODE
+          ENTITY CostEstimate
+            UPDATE FIELDS ( Status )
+            WITH VALUE #( (
+              %key-CostUuid = lv_cost_uuid
+              Status        = zif_zauto_pp_const=>cost_status-estimated
+            ) ).
+      ENDIF.
+
+      APPEND VALUE #(
+        %tky = ls_plan-%tky
+        %msg = new_message(
+                 id       = zcl_zauto_pp_helper=>msgid
+                 number   = '084'
+                 severity = if_abap_behv_message=>severity-success
+                 v1       = |{ lines( lt_db_orders ) }| )
+      ) TO reported-productplan.
+
+    ENDLOOP.
+
+  ENDMETHOD.
+
+  METHOD submitForApproval.
+   READ ENTITIES OF ZAUTO_R_PROD IN LOCAL MODE
+      ENTITY ProductPlan
+        FIELDS ( Status )
+        WITH CORRESPONDING #( keys )
+      RESULT DATA(lt_plans).
+
+    LOOP AT lt_plans INTO DATA(ls_plan).
+      IF ls_plan-Status <> zif_zauto_pp_const=>plan_status-new AND ls_plan-Status <> zif_zauto_pp_const=>plan_status-rejected.
+        APPEND VALUE #( %tky = ls_plan-%tky ) TO failed-productplan.
+        APPEND VALUE #(
+          %tky = ls_plan-%tky
+          %msg = new_message(
+                   id       = zcl_zauto_pp_helper=>msgid
+                   number   = '017'
+                   severity = if_abap_behv_message=>severity-error )
+        ) TO reported-productplan.
+        CONTINUE.
+      ENDIF.
+
+      MODIFY ENTITIES OF ZAUTO_R_PROD IN LOCAL MODE
+        ENTITY ProductPlan
+          UPDATE FIELDS ( Status )
+          WITH VALUE #( ( %tky   = ls_plan-%tky
+                          Status = zif_zauto_pp_const=>plan_status-in_review ) ).
+    ENDLOOP.
+
+  ENDMETHOD.
+
+
+METHOD generatePlanNumber.
+    READ ENTITIES OF ZAUTO_R_PROD IN LOCAL MODE
+      ENTITY ProductPlan
+        FIELDS ( PlanNumber )
+        WITH CORRESPONDING #( keys )
+      RESULT DATA(lt_plans).
+
+    DATA lt_upd TYPE TABLE FOR UPDATE ZAUTO_R_PROD\\ProductPlan.
+
+    LOOP AT lt_plans INTO DATA(ls).
+      APPEND VALUE #(
+        %tky       = ls-%tky
+        PlanNumber = zcl_zauto_pp_helper=>generate_business_number(
+                       iv_prefix   = zif_zauto_pp_const=>num_prefix-product_plan
+                       iv_sequence = sy-tabix )
+      ) TO lt_upd.
+    ENDLOOP.
+
+    MODIFY ENTITIES OF ZAUTO_R_PROD IN LOCAL MODE
+      ENTITY ProductPlan
+        UPDATE FIELDS ( PlanNumber )
+        WITH lt_upd.
+  ENDMETHOD.
+
+  METHOD setDefaultStatus.
+  MODIFY ENTITIES OF ZAUTO_R_PROD IN LOCAL MODE
+      ENTITY ProductPlan
+        UPDATE FIELDS ( Status )
+        WITH VALUE #( FOR key IN keys
+                      ( %tky  = key-%tky
+                        Status = zif_zauto_pp_const=>plan_status-new ) ).
+  ENDMETHOD.
+
+  METHOD validateMandatoryFields.
+   READ ENTITIES OF ZAUTO_R_PROD IN LOCAL MODE
+      ENTITY ProductPlan
+        FIELDS ( PlanTitle MaterialUuid
+                 PlannedStartDate PlannedEndDate )
+        WITH CORRESPONDING #( keys )
+      RESULT DATA(lt_plans).
+
+    LOOP AT lt_plans INTO DATA(ls_plan).
+      IF ls_plan-PlanTitle IS INITIAL.
+        APPEND VALUE #( %tky = ls_plan-%tky ) TO failed-productplan.
+        APPEND VALUE #(
+          %tky                = ls_plan-%tky
+          %msg                = new_message(
+                                  id       = zcl_zauto_pp_helper=>msgid
+                                  number   = '016'
+                                  severity = if_abap_behv_message=>severity-error
+                                  v1       = 'Plan başlığı' )
+          %element-PlanTitle  = if_abap_behv=>mk-on
+        ) TO reported-productplan.
+      ENDIF.
+
+      IF ls_plan-MaterialUuid IS INITIAL.
+        APPEND VALUE #( %tky = ls_plan-%tky ) TO failed-productplan.
+        APPEND VALUE #(
+          %tky                  = ls_plan-%tky
+          %msg                  = new_message(
+                                    id       = zcl_zauto_pp_helper=>msgid
+                                    number   = '016'
+                                    severity = if_abap_behv_message=>severity-error
+                                    v1       = 'Malzeme' )
+          %element-MaterialUuid = if_abap_behv=>mk-on
+        ) TO reported-productplan.
+      ENDIF.
+
+
+      IF ls_plan-PlannedStartDate IS INITIAL OR ls_plan-PlannedEndDate IS INITIAL.
+        APPEND VALUE #( %tky = ls_plan-%tky ) TO failed-productplan.
+        APPEND VALUE #(
+          %tky                       = ls_plan-%tky
+          %msg                       = new_message(
+                                         id       = zcl_zauto_pp_helper=>msgid
+                                         number   = '016'
+                                         severity = if_abap_behv_message=>severity-error
+                                         v1       = 'Başlangıç ve bitiş tarihleri' )
+          %element-PlannedStartDate  = if_abap_behv=>mk-on
+          %element-PlannedEndDate    = if_abap_behv=>mk-on
+        ) TO reported-productplan.
+      ENDIF.
+
+      IF ls_plan-PlannedStartDate > ls_plan-PlannedEndDate.
+        APPEND VALUE #( %tky = ls_plan-%tky ) TO failed-productplan.
+        APPEND VALUE #(
+          %tky                       = ls_plan-%tky
+          %msg                       = new_message(
+                                         id       = zcl_zauto_pp_helper=>msgid
+                                         number   = '018'
+                                         severity = if_abap_behv_message=>severity-error )
+          %element-PlannedStartDate  = if_abap_behv=>mk-on
+          %element-PlannedEndDate    = if_abap_behv=>mk-on
+        ) TO reported-productplan.
+      ENDIF.
+    ENDLOOP.
+  ENDMETHOD.
+
+METHOD validateStatusTransition.
+
+  READ ENTITIES OF ZAUTO_R_PROD IN LOCAL MODE
+    ENTITY ProductPlan
+      FIELDS ( Status )
+      WITH CORRESPONDING #( keys )
+    RESULT DATA(lt_plans).
+
+  SELECT plan_uuid, status
+    FROM zauto_pp_prod
+    FOR ALL ENTRIES IN @lt_plans
+    WHERE plan_uuid = @lt_plans-PlanUuid
+    INTO TABLE @DATA(lt_db_statuses).
+
+  LOOP AT lt_plans INTO DATA(ls_plan).
+
+    DATA(lv_old_status) = VALUE #(
+      lt_db_statuses[ plan_uuid = ls_plan-PlanUuid ]-status
+      OPTIONAL ).
+
+    IF lv_old_status IS INITIAL.
+      CONTINUE.
+    ENDIF.
+
+    DATA(lv_valid) = abap_true.
+
+    IF ls_plan-Status = zif_zauto_pp_const=>plan_status-cancelled.
+      lv_valid = abap_true.
+    ELSE.
+      CASE lv_old_status.
+        WHEN zif_zauto_pp_const=>plan_status-new.
+          IF ls_plan-Status <> zif_zauto_pp_const=>plan_status-new AND
+             ls_plan-Status <> zif_zauto_pp_const=>plan_status-in_review.
+            lv_valid = abap_false.
+          ENDIF.
+
+        WHEN zif_zauto_pp_const=>plan_status-in_review.
+          IF ls_plan-Status <> zif_zauto_pp_const=>plan_status-in_review AND
+             ls_plan-Status <> zif_zauto_pp_const=>plan_status-approved AND
+             ls_plan-Status <> zif_zauto_pp_const=>plan_status-rejected.
+            lv_valid = abap_false.
+          ENDIF.
+
+        WHEN zif_zauto_pp_const=>plan_status-approved.
+          IF ls_plan-Status <> zif_zauto_pp_const=>plan_status-approved AND
+             ls_plan-Status <> zif_zauto_pp_const=>plan_status-in_production.
+            lv_valid = abap_false.
+          ENDIF.
+
+        WHEN zif_zauto_pp_const=>plan_status-rejected.
+          IF ls_plan-Status <> zif_zauto_pp_const=>plan_status-rejected AND
+             ls_plan-Status <> zif_zauto_pp_const=>plan_status-in_review.
+            lv_valid = abap_false.
+          ENDIF.
+
+        WHEN zif_zauto_pp_const=>plan_status-in_production.
+          IF ls_plan-Status <> zif_zauto_pp_const=>plan_status-in_production AND
+             ls_plan-Status <> zif_zauto_pp_const=>plan_status-completed.
+            lv_valid = abap_false.
+          ENDIF.
+
+        WHEN zif_zauto_pp_const=>plan_status-completed.
+          IF ls_plan-Status <> zif_zauto_pp_const=>plan_status-completed.
+            lv_valid = abap_false.
+          ENDIF.
+
+        WHEN zif_zauto_pp_const=>plan_status-cancelled.
+          IF ls_plan-Status <> zif_zauto_pp_const=>plan_status-cancelled.
+            lv_valid = abap_false.
+          ENDIF.
+
+      ENDCASE.
+    ENDIF.
+
+    IF lv_valid = abap_false.
+      APPEND VALUE #( %tky = ls_plan-%tky ) TO failed-productplan.
+      APPEND VALUE #(
+        %tky             = ls_plan-%tky
+        %msg             = new_message(
+                             id       = zcl_zauto_pp_helper=>msgid
+                             number   = '015'
+                             severity = if_abap_behv_message=>severity-error
+                             v1       = lv_old_status
+                             v2       = ls_plan-Status )
+        %element-Status  = if_abap_behv=>mk-on
+      ) TO reported-productplan.
+    ENDIF.
+
+  ENDLOOP.
+
+ENDMETHOD.
+
+METHOD consume_components.
+
+    ev_failed = abap_false.
+
+    SELECT reservation_uuid, material_uuid, material_code,
+           reserved_quantity, reserved_uom, status
+      FROM zauto_pp_reserv
+      WHERE plan_uuid = @iv_plan_uuid
+        AND status    = @( zif_zauto_pp_const=>reserv_status-reserved )
+      INTO TABLE @DATA(lt_reservations).
+
+    IF lt_reservations IS INITIAL.
+      RETURN.
+    ENDIF.
+
+    DATA lt_mat_range TYPE RANGE OF sysuuid_x16.
+    LOOP AT lt_reservations INTO DATA(ls_resv).
+      APPEND VALUE #( sign = 'I' option = 'EQ' low = ls_resv-material_uuid )
+        TO lt_mat_range.
+    ENDLOOP.
+    SORT lt_mat_range. DELETE ADJACENT DUPLICATES FROM lt_mat_range.
+
+    SELECT stock_uuid, material_uuid, total_quantity,
+           reserved_quantity, free_quantity
+      FROM zauto_pp_stock
+      WHERE material_uuid IN @lt_mat_range
+      INTO TABLE @DATA(lt_stocks).
+
+    DATA lt_stock_upd TYPE TABLE FOR UPDATE ZAUTO_R_StockLedger\\StockLedger.
+
+    LOOP AT lt_reservations INTO ls_resv.
+      READ TABLE lt_stocks INTO DATA(ls_stock)
+        WITH KEY material_uuid = ls_resv-material_uuid.
+      IF sy-subrc <> 0.
+        ev_failed = abap_true.
+        CONTINUE.
+      ENDIF.
+
+      DATA lv_new_total    TYPE zauto_pp_stock-total_quantity.
+      DATA lv_new_reserved TYPE zauto_pp_stock-reserved_quantity.
+      DATA lv_new_free     TYPE zauto_pp_stock-free_quantity.
+
+      lv_new_total    = ls_stock-total_quantity    - ls_resv-reserved_quantity.
+      lv_new_reserved = ls_stock-reserved_quantity - ls_resv-reserved_quantity.
+      lv_new_free     = lv_new_total               - lv_new_reserved.
+
+      APPEND VALUE #(
+        %key-StockUuid          = ls_stock-stock_uuid
+        TotalQuantity           = lv_new_total
+        ReservedQuantity        = lv_new_reserved
+        FreeQuantity            = lv_new_free
+        LastMovementDate        = iv_movement_date
+        %control-TotalQuantity    = if_abap_behv=>mk-on
+        %control-ReservedQuantity = if_abap_behv=>mk-on
+        %control-FreeQuantity     = if_abap_behv=>mk-on
+        %control-LastMovementDate = if_abap_behv=>mk-on
+      ) TO lt_stock_upd.
+    ENDLOOP.
+
+    MODIFY ENTITIES OF ZAUTO_R_StockLedger
+      ENTITY StockLedger
+        UPDATE FIELDS ( TotalQuantity ReservedQuantity FreeQuantity LastMovementDate )
+        WITH lt_stock_upd
+      FAILED DATA(ls_stock_failed).
+
+    IF ls_stock_failed-stockledger IS NOT INITIAL.
+      ev_failed = abap_true.
+    ENDIF.
+
+    DATA lt_reserv_upd TYPE TABLE FOR UPDATE ZAUTO_R_PROD\\StockReservation.
+    LOOP AT lt_reservations INTO ls_resv.
+      APPEND VALUE #(
+        %key-ReservationUuid = ls_resv-reservation_uuid
+        Status               = zif_zauto_pp_const=>reserv_status-consumed
+        %control-Status       = if_abap_behv=>mk-on
+      ) TO lt_reserv_upd.
+    ENDLOOP.
+
+    MODIFY ENTITIES OF ZAUTO_R_PROD IN LOCAL MODE
+      ENTITY StockReservation
+        UPDATE FIELDS ( Status )
+        WITH lt_reserv_upd.
+
+  ENDMETHOD.
+
+
+  METHOD update_finished_stock.
+
+  ev_failed = abap_false.
+
+  READ TABLE it_stock_map INTO DATA(ls_stock)
+    WITH KEY material_uuid = iv_material_uuid.
+
+  IF sy-subrc = 0.
+    DATA lv_new_total TYPE zauto_pp_stock-total_quantity.
+    DATA lv_new_free  TYPE zauto_pp_stock-free_quantity.
+
+    lv_new_total = ls_stock-total_quantity + iv_quantity.
+    lv_new_free  = ls_stock-free_quantity  + iv_quantity.
+
+    MODIFY ENTITIES OF ZAUTO_R_StockLedger
+      ENTITY StockLedger
+        UPDATE FIELDS ( TotalQuantity FreeQuantity LastMovementDate )
+        WITH VALUE #( (
+          %key-StockUuid             = ls_stock-stock_uuid
+          TotalQuantity              = lv_new_total
+          FreeQuantity               = lv_new_free
+          LastMovementDate           = iv_movement_date
+          %control-TotalQuantity     = if_abap_behv=>mk-on
+          %control-FreeQuantity      = if_abap_behv=>mk-on
+          %control-LastMovementDate  = if_abap_behv=>mk-on
+        ) )
+      FAILED DATA(ls_failed).
+
+    IF ls_failed-stockledger IS NOT INITIAL.
+      ev_failed = abap_true.
+    ENDIF.
+
+  ELSE.
+    MODIFY ENTITIES OF ZAUTO_R_StockLedger
+      ENTITY StockLedger
+        CREATE FIELDS ( MaterialUuid MaterialCode TotalQuantity
+                        ReservedQuantity FreeQuantity StockUom
+                        LastMovementDate )
+        WITH VALUE #( (
+          %cid             = |CID_STK_{ iv_material_uuid }|
+          MaterialUuid     = iv_material_uuid
+          MaterialCode     = iv_material_code
+          TotalQuantity    = iv_quantity
+          ReservedQuantity = 0
+          FreeQuantity     = iv_quantity
+          StockUom         = iv_uom
+          LastMovementDate = iv_movement_date
+        ) )
+      FAILED DATA(ls_failed_create).
+
+    IF ls_failed_create-stockledger IS NOT INITIAL.
+      ev_failed = abap_true.
+    ENDIF.
+
+  ENDIF.
+
+ENDMETHOD.
+
+  METHOD cancelPlan.
+
+    READ ENTITIES OF ZAUTO_R_PROD IN LOCAL MODE
+      ENTITY ProductPlan
+        FIELDS ( Status )
+        WITH CORRESPONDING #( keys )
+      RESULT DATA(lt_plans).
+
+    LOOP AT lt_plans INTO DATA(ls_plan).
+
+      IF ls_plan-Status = zif_zauto_pp_const=>plan_status-in_production OR
+         ls_plan-Status = zif_zauto_pp_const=>plan_status-completed     OR
+         ls_plan-Status = zif_zauto_pp_const=>plan_status-cancelled.
+        APPEND VALUE #( %tky = ls_plan-%tky ) TO failed-productplan.
+        APPEND VALUE #(
+          %tky = ls_plan-%tky
+          %msg = new_message(
+                   id       = zcl_zauto_pp_helper=>msgid
+                   number   = '088'
+                   severity = if_abap_behv_message=>severity-error )
+        ) TO reported-productplan.
+        CONTINUE.
+      ENDIF.
+
+      SELECT order_uuid FROM zauto_pp_order
+        WHERE plan_uuid = @ls_plan-PlanUuid
+        INTO TABLE @DATA(lt_db_orders).
+
+      IF lt_db_orders IS NOT INITIAL.
+        DATA lt_order_upd TYPE TABLE FOR UPDATE ZAUTO_R_PROD\\ProdOrder.
+        LOOP AT lt_db_orders INTO DATA(ls_order).
+          APPEND VALUE #(
+            %key-OrderUuid  = ls_order-order_uuid
+            Status          = zif_zauto_pp_const=>order_status-cancelled
+            %control-Status = if_abap_behv=>mk-on
+          ) TO lt_order_upd.
+        ENDLOOP.
+
+        MODIFY ENTITIES OF ZAUTO_R_PROD IN LOCAL MODE
+          ENTITY ProdOrder UPDATE FIELDS ( Status )
+          WITH lt_order_upd.
+
+        SELECT operation_uuid FROM zauto_pp_oprtn
+          WHERE plan_uuid = @ls_plan-PlanUuid
+          INTO TABLE @DATA(lt_db_ops).
+
+        DATA lt_op_upd TYPE TABLE FOR UPDATE ZAUTO_R_PROD\\Operation.
+        LOOP AT lt_db_ops INTO DATA(ls_op).
+          APPEND VALUE #(
+            %key-OperationUuid = ls_op-operation_uuid
+            Status             = zif_zauto_pp_const=>operation_status-cancelled
+            %control-Status    = if_abap_behv=>mk-on
+          ) TO lt_op_upd.
+        ENDLOOP.
+
+        MODIFY ENTITIES OF ZAUTO_R_PROD IN LOCAL MODE
+          ENTITY Operation UPDATE FIELDS ( Status )
+          WITH lt_op_upd.
+      ENDIF.
+
+      SELECT reservation_uuid, material_uuid, reserved_quantity, status
+        FROM zauto_pp_reserv
+        WHERE plan_uuid = @ls_plan-PlanUuid
+          AND status   IN ( @zif_zauto_pp_const=>reserv_status-pending,
+                            @zif_zauto_pp_const=>reserv_status-reserved )
+        INTO TABLE @DATA(lt_reservations).
+
+      IF lt_reservations IS NOT INITIAL.
+
+        DATA lt_active_reserv LIKE lt_reservations.
+        lt_active_reserv = VALUE #( FOR <r> IN lt_reservations
+                                    WHERE ( status = zif_zauto_pp_const=>reserv_status-reserved )
+                                    ( <r> ) ).
+
+        IF lt_active_reserv IS NOT INITIAL.
+          DATA lt_mat_range TYPE RANGE OF sysuuid_x16.
+          lt_mat_range = VALUE #( FOR <r> IN lt_active_reserv
+                                  ( sign = 'I' option = 'EQ' low = <r>-material_uuid ) ).
+
+          SELECT stock_uuid, material_uuid, reserved_quantity, free_quantity
+            FROM zauto_pp_stock
+            WHERE material_uuid IN @lt_mat_range
+            INTO TABLE @DATA(lt_stocks).
+
+          DATA lt_stock_upd TYPE TABLE FOR UPDATE ZAUTO_R_StockLedger\\StockLedger.
+
+          LOOP AT lt_active_reserv INTO DATA(ls_resv).
+            READ TABLE lt_stocks INTO DATA(ls_stock)
+              WITH KEY material_uuid = ls_resv-material_uuid.
+            IF sy-subrc = 0.
+              APPEND VALUE #(
+                %key-StockUuid          = ls_stock-stock_uuid
+                ReservedQuantity        = ls_stock-reserved_quantity - ls_resv-reserved_quantity
+                FreeQuantity            = ls_stock-free_quantity     + ls_resv-reserved_quantity
+                %control-ReservedQuantity = if_abap_behv=>mk-on
+                %control-FreeQuantity     = if_abap_behv=>mk-on
+              ) TO lt_stock_upd.
+            ENDIF.
+          ENDLOOP.
+
+          MODIFY ENTITIES OF ZAUTO_R_StockLedger
+            ENTITY StockLedger UPDATE FIELDS ( ReservedQuantity FreeQuantity )
+            WITH lt_stock_upd.
+        ENDIF.
+
+        DATA lt_reserv_upd TYPE TABLE FOR UPDATE ZAUTO_R_PROD\\StockReservation.
+        LOOP AT lt_reservations INTO ls_resv.
+          APPEND VALUE #(
+            %key-ReservationUuid = ls_resv-reservation_uuid
+            Status               = zif_zauto_pp_const=>reserv_status-released
+            %control-Status      = if_abap_behv=>mk-on
+          ) TO lt_reserv_upd.
+        ENDLOOP.
+
+        MODIFY ENTITIES OF ZAUTO_R_PROD IN LOCAL MODE
+          ENTITY StockReservation UPDATE FIELDS ( Status )
+          WITH lt_reserv_upd.
+      ENDIF.
+
+      MODIFY ENTITIES OF ZAUTO_R_PROD IN LOCAL MODE
+        ENTITY ProductPlan
+          UPDATE FIELDS ( Status )
+          WITH VALUE #( (
+            %tky   = ls_plan-%tky
+            Status = zif_zauto_pp_const=>plan_status-cancelled
+          ) ).
+
+      APPEND VALUE #(
+        %tky = ls_plan-%tky
+        %msg = new_message(
+                 id       = zcl_zauto_pp_helper=>msgid
+                 number   = '089'
+                 severity = if_abap_behv_message=>severity-success )
+      ) TO reported-productplan.
+
+    ENDLOOP.
+
+  ENDMETHOD.
+
+  METHOD completeProduction.
+
+    READ ENTITIES OF ZAUTO_R_PROD IN LOCAL MODE
+      ENTITY ProductPlan
+        FIELDS ( Status )
+        WITH CORRESPONDING #( keys )
+      RESULT DATA(lt_plans).
+
+    DATA(lv_date) = cl_abap_context_info=>get_system_date( ).
+
+    LOOP AT lt_plans INTO DATA(ls_plan).
+
+      IF ls_plan-Status <> zif_zauto_pp_const=>plan_status-in_production.
+        APPEND VALUE #( %tky = ls_plan-%tky ) TO failed-productplan.
+        APPEND VALUE #(
+          %tky = ls_plan-%tky
+          %msg = new_message(
+                   id       = zcl_zauto_pp_helper=>msgid
+                   number   = '086'
+                   severity = if_abap_behv_message=>severity-error )
+        ) TO reported-productplan.
+        CONTINUE.
+      ENDIF.
+
+      DATA lv_actual_labor_hours TYPE zauto_de_labor_hours.
+      DATA lv_extra_overhead     TYPE zauto_de_overhead_cost.
+
+      LOOP AT keys ASSIGNING FIELD-SYMBOL(<key>)
+        WHERE PlanUuid = ls_plan-PlanUuid.
+        lv_actual_labor_hours = <key>-%param-actual_labor_hours.
+        lv_extra_overhead     = <key>-%param-extra_overhead_cost.
+        EXIT.
+      ENDLOOP.
+
+      SELECT order_uuid, workcenter_uuid FROM zauto_pp_order
+        WHERE plan_uuid = @ls_plan-PlanUuid
+        INTO TABLE @DATA(lt_db_orders).
+
+      DATA lt_order_upd TYPE TABLE FOR UPDATE ZAUTO_R_PROD\\ProdOrder.
+      CLEAR lt_order_upd.
+      LOOP AT lt_db_orders INTO DATA(ls_order).
+        APPEND VALUE #(
+          %key-OrderUuid          = ls_order-order_uuid
+          Status                  = zif_zauto_pp_const=>order_status-completed
+          ActualEndDate           = lv_date
+          CompletionRate          = '100.00'
+          %control-Status         = if_abap_behv=>mk-on
+          %control-ActualEndDate  = if_abap_behv=>mk-on
+          %control-CompletionRate = if_abap_behv=>mk-on
+        ) TO lt_order_upd.
+      ENDLOOP.
+
+      MODIFY ENTITIES OF ZAUTO_R_PROD IN LOCAL MODE
+        ENTITY ProdOrder
+          UPDATE FIELDS ( Status ActualEndDate CompletionRate )
+          WITH lt_order_upd.
+
+      SELECT operation_uuid FROM zauto_pp_oprtn
+        WHERE plan_uuid = @ls_plan-PlanUuid
+        INTO TABLE @DATA(lt_db_ops).
+
+      DATA lt_op_upd TYPE TABLE FOR UPDATE ZAUTO_R_PROD\\Operation.
+      CLEAR lt_op_upd.
+      LOOP AT lt_db_ops INTO DATA(ls_op).
+        APPEND VALUE #(
+          %key-OperationUuid     = ls_op-operation_uuid
+          Status                 = zif_zauto_pp_const=>operation_status-completed
+          ActualEndDate          = lv_date
+          %control-Status        = if_abap_behv=>mk-on
+          %control-ActualEndDate = if_abap_behv=>mk-on
+        ) TO lt_op_upd.
+      ENDLOOP.
+
+      MODIFY ENTITIES OF ZAUTO_R_PROD IN LOCAL MODE
+        ENTITY Operation
+          UPDATE FIELDS ( Status ActualEndDate )
+          WITH lt_op_upd.
+
+      MODIFY ENTITIES OF ZAUTO_R_PROD IN LOCAL MODE
+        ENTITY ProductPlan
+          UPDATE FIELDS ( Status )
+          WITH VALUE #( (
+            %tky   = ls_plan-%tky
+            Status = zif_zauto_pp_const=>plan_status-completed
+          ) ).
+
+      DATA lv_hourly_rate TYPE p LENGTH 8 DECIMALS 2.
+
+      IF lt_db_orders IS NOT INITIAL.
+        DATA(lv_first_wc) = lt_db_orders[ 1 ]-workcenter_uuid.
+
+        SELECT SINGLE cost_per_hour
+          FROM zauto_md_workctr
+          WHERE workcenter_uuid = @lv_first_wc
+          INTO @DATA(lv_wc_rate).
+        IF sy-subrc = 0 AND lv_wc_rate IS NOT INITIAL.
+          lv_hourly_rate = lv_wc_rate.
+        ENDIF.
+      ENDIF.
+
+      DATA lv_actual_labor TYPE p LENGTH 8 DECIMALS 2.
+      lv_actual_labor = lv_actual_labor_hours * lv_hourly_rate.
+
+      SELECT SINGLE cost_uuid, material_cost, total_cost
+        FROM zauto_pp_cost
+        WHERE plan_uuid = @ls_plan-PlanUuid
+        INTO @DATA(ls_cost).
+
+      IF sy-subrc = 0.
+        DATA lv_actual_cost TYPE p LENGTH 13 DECIMALS 2.
+        lv_actual_cost = ls_cost-material_cost + lv_actual_labor + lv_extra_overhead.
+
+        DATA lv_variance     TYPE p LENGTH 13 DECIMALS 2.
+        DATA lv_variance_pct TYPE p LENGTH 5 DECIMALS 2.
+        lv_variance = lv_actual_cost - ls_cost-total_cost.
+
+        IF ls_cost-total_cost > 0.
+          lv_variance_pct = lv_variance * 100 / ls_cost-total_cost.
+        ENDIF.
+
+        MODIFY ENTITIES OF ZAUTO_R_PROD IN LOCAL MODE
+          ENTITY CostEstimate
+            UPDATE FIELDS ( Status ActualCost OverheadCost Variance VariancePercentage )
+            WITH VALUE #( (
+              %key-CostUuid              = ls_cost-cost_uuid
+              Status                     = zif_zauto_pp_const=>cost_status-actual
+              ActualCost                 = lv_actual_cost
+              OverheadCost               = lv_extra_overhead
+              Variance                   = lv_variance
+              VariancePercentage         = lv_variance_pct
+              %control-Status            = if_abap_behv=>mk-on
+              %control-ActualCost        = if_abap_behv=>mk-on
+              %control-OverheadCost      = if_abap_behv=>mk-on
+              %control-Variance          = if_abap_behv=>mk-on
+              %control-VariancePercentage = if_abap_behv=>mk-on
+            ) ).
+      ENDIF.
+
+      APPEND VALUE #(
+        %tky = ls_plan-%tky
+        %msg = new_message(
+                 id       = zcl_zauto_pp_helper=>msgid
+                 number   = '087'
+                 severity = if_abap_behv_message=>severity-success )
+      ) TO reported-productplan.
+
+    ENDLOOP.
+
+  ENDMETHOD.
+
+ENDCLASS.
+
+CLASS lhc_ProdOrder DEFINITION INHERITING FROM cl_abap_behavior_handler.
+  PRIVATE SECTION.
+
+    METHODS validateOrderQuantity FOR VALIDATE ON SAVE
+      IMPORTING keys FOR ProdOrder~validateOrderQuantity.
+    METHODS generateOrderNumber FOR DETERMINE ON MODIFY
+      IMPORTING keys FOR ProdOrder~generateOrderNumber.
+    METHODS setDefaultOrderStatus FOR DETERMINE ON MODIFY
+      IMPORTING keys FOR ProdOrder~setDefaultOrderStatus.
+
+ENDCLASS.
+
+CLASS lhc_ProdOrder IMPLEMENTATION.
+
+  METHOD validateOrderQuantity.
+    READ ENTITIES OF ZAUTO_R_PROD IN LOCAL MODE
+      ENTITY ProdOrder
+        FIELDS ( OrderQuantity )
+        WITH CORRESPONDING #( keys )
+      RESULT DATA(lt_orders).
+
+    LOOP AT lt_orders INTO DATA(ls_order).
+      IF ls_order-OrderQuantity <= 0.
+        APPEND VALUE #( %tky = ls_order-%tky ) TO failed-prodorder.
+        APPEND VALUE #(
+          %tky                    = ls_order-%tky
+          %msg                    = new_message(
+                                      id       = zcl_zauto_pp_helper=>msgid
+                                      number   = '022'
+                                      severity = if_abap_behv_message=>severity-error )
+          %element-OrderQuantity  = if_abap_behv=>mk-on
+        ) TO reported-prodorder.
+      ENDIF.
+    ENDLOOP.
+
+  ENDMETHOD.
+
+METHOD generateOrderNumber.
+    READ ENTITIES OF ZAUTO_R_PROD IN LOCAL MODE
+      ENTITY ProdOrder
+        FIELDS ( OrderNumber )
+        WITH CORRESPONDING #( keys )
+      RESULT DATA(lt_orders).
+
+    DATA lt_upd TYPE TABLE FOR UPDATE ZAUTO_R_PROD\\ProdOrder.
+
+    LOOP AT lt_orders INTO DATA(ls).
+      APPEND VALUE #(
+        %tky        = ls-%tky
+        OrderNumber = zcl_zauto_pp_helper=>generate_business_number(
+                        iv_prefix   = zif_zauto_pp_const=>num_prefix-production_order
+                        iv_sequence = sy-tabix )
+      ) TO lt_upd.
+    ENDLOOP.
+
+    MODIFY ENTITIES OF ZAUTO_R_PROD IN LOCAL MODE
+      ENTITY ProdOrder
+        UPDATE FIELDS ( OrderNumber )
+        WITH lt_upd.
+  ENDMETHOD.
+
+  METHOD setDefaultOrderStatus.
+
+    MODIFY ENTITIES OF ZAUTO_R_PROD IN LOCAL MODE
+    ENTITY ProdOrder
+      UPDATE FIELDS ( Status )
+      WITH VALUE #( FOR key IN keys
+                    ( %tky  = key-%tky
+                      Status = zif_zauto_pp_const=>order_status-new ) ).
+
+  ENDMETHOD.
+
+
+ENDCLASS.
+
+CLASS lhc_Operation DEFINITION INHERITING FROM cl_abap_behavior_handler.
+  PRIVATE SECTION.
+
+
+    METHODS validateMachineAssignment FOR VALIDATE ON SAVE
+      IMPORTING keys FOR Operation~validateMachineAssignment.
+    METHODS generateOperationNumber FOR DETERMINE ON MODIFY
+      IMPORTING keys FOR Operation~generateOperationNumber.
+    METHODS setDefaultOperationStatus FOR DETERMINE ON MODIFY
+      IMPORTING keys FOR Operation~setDefaultOperationStatus.
+
+ENDCLASS.
+
+CLASS lhc_Operation IMPLEMENTATION.
+
+  METHOD validateMachineAssignment.
+   READ ENTITIES OF ZAUTO_R_PROD IN LOCAL MODE
+      ENTITY Operation
+        FIELDS ( MachineUuid )
+        WITH CORRESPONDING #( keys )
+      RESULT DATA(lt_ops).
+
+    LOOP AT lt_ops INTO DATA(ls_op).
+      IF ls_op-MachineUuid IS INITIAL.
+        APPEND VALUE #( %tky = ls_op-%tky ) TO failed-operation.
+        APPEND VALUE #(
+          %tky                  = ls_op-%tky
+          %msg                  = new_message(
+                                    id       = zcl_zauto_pp_helper=>msgid
+                                    number   = '016'
+                                    severity = if_abap_behv_message=>severity-error
+                                    v1       = 'Makine' )
+          %element-MachineUuid  = if_abap_behv=>mk-on
+        ) TO reported-operation.
+      ENDIF.
+    ENDLOOP.
+  ENDMETHOD.
+
+METHOD generateOperationNumber.
+    READ ENTITIES OF ZAUTO_R_PROD IN LOCAL MODE
+      ENTITY Operation
+        FIELDS ( OperationNumber )
+        WITH CORRESPONDING #( keys )
+      RESULT DATA(lt_ops).
+
+    DATA lt_upd TYPE TABLE FOR UPDATE ZAUTO_R_PROD\\Operation.
+
+    LOOP AT lt_ops INTO DATA(ls).
+      APPEND VALUE #(
+        %tky            = ls-%tky
+        OperationNumber = zcl_zauto_pp_helper=>generate_business_number(
+                            iv_prefix   = zif_zauto_pp_const=>num_prefix-operation
+                            iv_sequence = sy-tabix )
+      ) TO lt_upd.
+    ENDLOOP.
+
+    MODIFY ENTITIES OF ZAUTO_R_PROD IN LOCAL MODE
+      ENTITY Operation
+        UPDATE FIELDS ( OperationNumber )
+        WITH lt_upd.
+  ENDMETHOD.
+
+  METHOD setDefaultOperationStatus.
+
+    MODIFY ENTITIES OF ZAUTO_R_PROD IN LOCAL MODE
+    ENTITY Operation
+      UPDATE FIELDS ( Status )
+      WITH VALUE #( FOR key IN keys
+                    ( %tky  = key-%tky
+                      Status = zif_zauto_pp_const=>operation_status-new ) ).
+
+  ENDMETHOD.
+
+ENDCLASS.
+
+CLASS lhc_stockreservation DEFINITION INHERITING FROM cl_abap_behavior_handler.
+
+  PRIVATE SECTION.
+
+    METHODS generateReservationNumber FOR DETERMINE ON MODIFY
+      IMPORTING keys FOR StockReservation~generateReservationNumber.
+
+ENDCLASS.
+
+CLASS lhc_stockreservation IMPLEMENTATION.
+
+METHOD generateReservationNumber.
+    READ ENTITIES OF ZAUTO_R_PROD IN LOCAL MODE
+      ENTITY StockReservation
+        FIELDS ( ReservationNumber )
+        WITH CORRESPONDING #( keys )
+      RESULT DATA(lt_resv).
+
+    DATA lt_upd TYPE TABLE FOR UPDATE ZAUTO_R_PROD\\StockReservation.
+
+    LOOP AT lt_resv INTO DATA(ls).
+      APPEND VALUE #(
+        %tky              = ls-%tky
+        ReservationNumber = zcl_zauto_pp_helper=>generate_business_number(
+                              iv_prefix   = zif_zauto_pp_const=>num_prefix-reservation
+                              iv_sequence = sy-tabix )
+      ) TO lt_upd.
+    ENDLOOP.
+
+    MODIFY ENTITIES OF ZAUTO_R_PROD IN LOCAL MODE
+      ENTITY StockReservation
+        UPDATE FIELDS ( ReservationNumber )
+        WITH lt_upd.
+  ENDMETHOD.
+
+ENDCLASS.
+
+CLASS lhc_CostEstimate DEFINITION INHERITING FROM cl_abap_behavior_handler.
+  PRIVATE SECTION.
+
+    METHODS generateCostNumber FOR DETERMINE ON MODIFY
+      IMPORTING keys FOR CostEstimate~generateCostNumber.
+
+    METHODS validateCostData FOR VALIDATE ON SAVE
+      IMPORTING keys FOR CostEstimate~validateCostData.
+
+ENDCLASS.
+
+CLASS lhc_CostEstimate IMPLEMENTATION.
+
+  METHOD generateCostNumber.
+    READ ENTITIES OF ZAUTO_R_PROD IN LOCAL MODE
+      ENTITY CostEstimate
+        FIELDS ( CostNumber )
+        WITH CORRESPONDING #( keys )
+      RESULT DATA(lt_costs).
+
+    DATA lt_upd TYPE TABLE FOR UPDATE ZAUTO_R_PROD\\CostEstimate.
+
+    LOOP AT lt_costs INTO DATA(ls).
+      APPEND VALUE #(
+        %tky       = ls-%tky
+        CostNumber = zcl_zauto_pp_helper=>generate_business_number(
+                       iv_prefix   = zif_zauto_pp_const=>num_prefix-cost_estimate
+                       iv_sequence = sy-tabix )
+      ) TO lt_upd.
+    ENDLOOP.
+
+    MODIFY ENTITIES OF ZAUTO_R_PROD IN LOCAL MODE
+      ENTITY CostEstimate
+        UPDATE FIELDS ( CostNumber )
+        WITH lt_upd.
+  ENDMETHOD.
+
+  METHOD validateCostData.
+    READ ENTITIES OF ZAUTO_R_PROD IN LOCAL MODE
+      ENTITY CostEstimate
+        FIELDS ( PlanUuid MaterialUuid Currency )
+        WITH CORRESPONDING #( keys )
+      RESULT DATA(lt_costs).
+
+    LOOP AT lt_costs INTO DATA(ls_cost).
+      IF ls_cost-PlanUuid IS INITIAL.
+        APPEND VALUE #( %tky = ls_cost-%tky ) TO failed-costestimate.
+        APPEND VALUE #(
+          %tky               = ls_cost-%tky
+          %msg               = new_message(
+                                 id       = zcl_zauto_pp_helper=>msgid
+                                 number   = '016'
+                                 severity = if_abap_behv_message=>severity-error
+                                 v1       = 'Plan' )
+          %element-PlanUuid  = if_abap_behv=>mk-on
+        ) TO reported-costestimate.
+      ENDIF.
+
+      IF ls_cost-Currency IS INITIAL.
+        APPEND VALUE #( %tky = ls_cost-%tky ) TO failed-costestimate.
+        APPEND VALUE #(
+          %tky               = ls_cost-%tky
+          %msg               = new_message(
+                                 id       = zcl_zauto_pp_helper=>msgid
+                                 number   = '016'
+                                 severity = if_abap_behv_message=>severity-error
+                                 v1       = 'Para birimi' )
+          %element-Currency  = if_abap_behv=>mk-on
+        ) TO reported-costestimate.
+      ENDIF.
+    ENDLOOP.
+  ENDMETHOD.
+
+ENDCLASS.

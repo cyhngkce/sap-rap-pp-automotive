@@ -1,0 +1,8 @@
+@EndUserText.label : 'Üretim Tamamlama Parametreleri'
+@AbapCatalog.enhancement.category : #NOT_EXTENSIBLE
+define structure zauto_s_complete_param {
+
+  actual_labor_hours  : zauto_de_labor_hours;
+  extra_overhead_cost : zauto_de_overhead_cost;
+
+}

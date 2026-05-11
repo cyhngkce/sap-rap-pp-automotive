@@ -1,0 +1,27 @@
+projection;
+strict ( 2 );
+use draft;
+
+define behavior for ZAUTO_C_BOMHeader alias BOMHeader
+{
+  use create;
+  use update;
+  use delete;
+
+
+  use action Edit;
+  use action Activate;
+  use action Discard;
+  use action Resume;
+  use action Prepare;
+
+  use association _BOMItem { create; with draft; }
+}
+
+define behavior for ZAUTO_C_BOMItem alias BOMItem
+{
+  use update;
+  use delete;
+
+  use association _BOMHeader { with draft; }
+}

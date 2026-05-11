@@ -1,0 +1,88 @@
+CLASS lhc_BOMHeader DEFINITION INHERITING FROM cl_abap_behavior_handler.
+  PRIVATE SECTION.
+
+    METHODS get_global_authorizations FOR GLOBAL AUTHORIZATION
+      IMPORTING REQUEST requested_authorizations FOR BOMHeader RESULT result.
+
+
+    METHODS generateBomNumber FOR DETERMINE ON MODIFY
+      IMPORTING keys FOR BOMHeader~generateBomNumber.
+
+    METHODS validateBOMCompleteness FOR VALIDATE ON SAVE
+      IMPORTING keys FOR BOMHeader~validateBOMCompleteness.
+
+ENDCLASS.
+
+CLASS lhc_BOMHeader IMPLEMENTATION.
+
+  METHOD get_global_authorizations.
+    result-%create = if_abap_behv=>auth-allowed.
+    result-%update = if_abap_behv=>auth-allowed.
+    result-%delete = if_abap_behv=>auth-allowed.
+  ENDMETHOD.
+
+METHOD generateBomNumber.
+    READ ENTITIES OF ZAUTO_R_BOMHeader IN LOCAL MODE
+      ENTITY BOMHeader
+        FIELDS ( BomNumber )
+        WITH CORRESPONDING #( keys )
+      RESULT DATA(lt_boms).
+
+    DATA lt_upd TYPE TABLE FOR UPDATE ZAUTO_R_BOMHeader\\BOMHeader.
+
+    LOOP AT lt_boms INTO DATA(ls).
+      APPEND VALUE #(
+        %tky      = ls-%tky
+        BomNumber = zcl_zauto_pp_helper=>generate_business_number(
+                      iv_prefix   = zif_zauto_pp_const=>num_prefix-bom_header
+                      iv_sequence = sy-tabix )
+      ) TO lt_upd.
+    ENDLOOP.
+
+    MODIFY ENTITIES OF ZAUTO_R_BOMHeader IN LOCAL MODE
+      ENTITY BOMHeader
+        UPDATE FIELDS ( BomNumber )
+        WITH lt_upd.
+  ENDMETHOD.
+
+METHOD validateBOMCompleteness.
+
+  READ ENTITIES OF ZAUTO_R_BOMHeader IN LOCAL MODE
+    ENTITY BOMHeader
+      FIELDS ( BomUuid )
+      WITH CORRESPONDING #( keys )
+    RESULT DATA(lt_boms).
+
+  CHECK lt_boms IS NOT INITIAL.
+
+  SELECT bom_uuid
+    FROM zauto_pp_bom_itm
+    FOR ALL ENTRIES IN @lt_boms
+    WHERE bom_uuid  = @lt_boms-BomUuid
+      AND is_active = @abap_true
+    INTO TABLE @DATA(lt_active_items).
+
+  LOOP AT lt_boms INTO DATA(ls_bom).
+
+    DATA(lv_item_count) = REDUCE i(
+      INIT cnt = 0
+      FOR li IN lt_active_items
+      WHERE ( bom_uuid = ls_bom-BomUuid )
+      NEXT cnt = cnt + 1 ).
+
+    IF lv_item_count = 0.
+      APPEND VALUE #( %tky = ls_bom-%tky ) TO failed-bomheader.
+      APPEND VALUE #(
+        %tky = ls_bom-%tky
+        %msg = new_message(
+                 id       = zcl_zauto_pp_helper=>msgid
+                 number   = '063'
+                 severity = if_abap_behv_message=>severity-error )
+      ) TO reported-bomheader.
+    ENDIF.
+
+  ENDLOOP.
+
+ENDMETHOD.
+
+ENDCLASS.

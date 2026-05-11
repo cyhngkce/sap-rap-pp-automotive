@@ -1,0 +1,56 @@
+managed implementation in class zbp_zauto_r_demandforecast unique;
+strict ( 2 );
+with draft;
+
+define behavior for ZAUTO_R_DemandForecast alias DemandForecast
+persistent table zauto_pp_demand
+draft table zauto_pp_dmand_d
+etag master LocalLastChangedAt
+lock master total etag LastChangedAt
+authorization master ( global )
+{
+  create;
+  update;
+  delete;
+
+  field ( numbering : managed, readonly ) DemandUuid;
+  field ( readonly ) DemandNumber, MrpRunUuid,ForecastYear,ForecastMonth;
+  field ( mandatory ) MaterialUuid, ForecastDate, DemandQuantity;
+
+  determination setDemandNumber on modify { create; }
+
+  determination setDefaultValues on modify { create; }
+  determination setYearMonth on modify { field ForecastDate; }
+
+  validation validateDemandQuantity on save { create; field DemandQuantity; }
+
+  draft action Edit;
+  draft action Activate optimized;
+  draft action Discard;
+  draft action Resume;
+  draft determine action Prepare {
+  validation validateDemandQuantity;
+  }
+
+  mapping for zauto_pp_demand corresponding
+  {
+    DemandUuid     = demand_uuid;
+    DemandNumber   = demand_number;
+    MaterialUuid   = material_uuid;
+    MaterialCode   = material_code;
+    ForecastDate   = forecast_date;
+    ForecastYear   = forecast_year;
+    ForecastMonth  = forecast_month;
+    DemandQuantity = demand_quantity;
+    DemandUom      = demand_uom;
+    DemandSource   = demand_source;
+    Status         = status;
+    MrpRunUuid     = mrp_run_uuid;
+    Notes          = notes;
+    CreatedBy      = created_by;
+    CreatedAt      = created_at;
+    LastChangedBy  = last_changed_by;
+    LastChangedAt  = last_changed_at;
+    LocalLastChangedAt = local_last_changed_at;
+  }
+}

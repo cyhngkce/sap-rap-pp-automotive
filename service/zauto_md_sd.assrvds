@@ -1,0 +1,7 @@
+@EndUserText.label: 'Master Data Service Definition'
+define service ZAUTO_MD_SD {
+  expose ZAUTO_C_Material   as Material;
+  expose ZAUTO_C_WorkCenter as WorkCenter;
+  expose ZAUTO_C_Machine    as Machine;
+  expose ZAUTO_C_Shift      as Shift;
+}

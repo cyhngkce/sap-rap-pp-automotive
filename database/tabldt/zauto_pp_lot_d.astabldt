@@ -1,0 +1,30 @@
+@EndUserText.label : 'Lot Master Table'
+@AbapCatalog.enhancement.category : #EXTENSIBLE_ANY
+@AbapCatalog.tableCategory : #TRANSPARENT
+@AbapCatalog.deliveryClass : #A
+@AbapCatalog.dataMaintenance : #RESTRICTED
+define table zauto_pp_lot_d {
+
+  key mandt          : mandt not null;
+  key lotuuid        : sysuuid_x16 not null;
+  lotnumber          : abap.char(20);
+  materialuuid       : sysuuid_x16;
+  materialcode       : abap.char(18);
+  orderuuid          : sysuuid_x16;
+  planuuid           : sysuuid_x16;
+  @Semantics.quantity.unitOfMeasure : 'zauto_pp_lot_d.lotuom'
+  quantity           : abap.quan(13,3);
+  lotuom             : abap.unit(3);
+  productiondate     : abap.dats;
+  expirydate         : abap.dats;
+  status             : abap.char(10);
+  statuscriticality  : abap.int1;
+  notes              : abap.char(255);
+  createdby          : abp_creation_user;
+  createdat          : abp_creation_tstmpl;
+  lastchangedby      : abp_lastchange_user;
+  lastchangedat      : abp_lastchange_tstmpl;
+  locallastchangedat : abp_locinst_lastchange_tstmpl;
+  "%admin"           : include sych_bdl_draft_admin_inc;
+
+}

@@ -1,0 +1,5 @@
+@EndUserText.label: 'BOM and Capacity Service Definition'
+define service ZAUTO_BOM_SD {
+  expose ZAUTO_C_BOMHeader as BOMHeader;
+  expose ZAUTO_C_BOMItem   as BOMItem;
+}

@@ -1,0 +1,8 @@
+@EndUserText.label : 'MRP Run Parameter'
+@AbapCatalog.enhancement.category : #NOT_EXTENSIBLE
+define structure zauto_s_mrp_param {
+
+  forecast_year  : abap.numc(4);
+  forecast_month : abap.numc(2);
+
+}

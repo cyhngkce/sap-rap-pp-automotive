@@ -1,0 +1,44 @@
+managed implementation in class zbp_zauto_r_material unique;
+strict ( 2 );
+with draft;
+
+define behavior for ZAUTO_R_Material alias Material
+persistent table zauto_md_mat
+draft table zauto_md_mat_d
+etag master LocalLastChangedAt
+lock master total etag LastChangedAt
+authorization master ( global )
+{
+  create;
+  update;
+  delete;
+
+  field ( numbering : managed, readonly ) MaterialUuid;
+  field ( mandatory ) MaterialCode, Description, MatType, BaseUom;
+
+  draft action Edit;
+  draft action Activate optimized;
+  draft action Discard;
+  draft action Resume;
+  draft determine action Prepare { }
+
+  mapping for zauto_md_mat corresponding
+  {
+    MaterialUuid     = material_uuid;
+    MaterialCode     = material_code;
+    Description      = description;
+    MatType     = material_type;
+    BaseUom          = base_uom;
+    UnitPrice        = unit_price;
+    Currency         = currency;
+    LeadTimeDays     = lead_time_days;
+    MinStockLevel    = min_stock_level;
+    MinStockUom      = min_stock_uom;
+    IsActive         = is_active;
+    CreatedBy        = created_by;
+    CreatedAt        = created_at;
+    LastChangedBy    = last_changed_by;
+    LastChangedAt    = last_changed_at;
+    LocalLastChangedAt = local_last_changed_at;
+  }
+}

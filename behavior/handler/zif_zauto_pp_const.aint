@@ -1,0 +1,204 @@
+INTERFACE zif_zauto_pp_const
+  PUBLIC.
+
+************************************************************
+* Currency / UoM
+************************************************************
+  CONSTANTS default_currency TYPE string VALUE 'TRY'.
+
+  CONSTANTS:
+    BEGIN OF uom,
+      hour       TYPE string VALUE 'H',
+      piece      TYPE string VALUE 'PC',
+      kilogram   TYPE string VALUE 'KG',
+    END OF uom.
+
+************************************************************
+* Plan Status
+************************************************************
+  CONSTANTS:
+    BEGIN OF plan_status,
+      new           TYPE string VALUE 'NEW',
+      in_review     TYPE string VALUE 'IN_REVIEW',
+      approved      TYPE string VALUE 'APPROVED',
+      rejected      TYPE string VALUE 'REJECTED',
+      in_production TYPE string VALUE 'IN_PRODUCTION',
+      completed     TYPE string VALUE 'COMPLETED',
+      cancelled     TYPE string VALUE 'CANCELLED',
+    END OF plan_status.
+
+************************************************************
+* Order Status
+************************************************************
+  CONSTANTS:
+    BEGIN OF order_status,
+      new           TYPE string VALUE 'NEW',
+      approved      TYPE string VALUE 'APPROVED',
+      in_production TYPE string VALUE 'IN_PRODUCTION',
+      completed     TYPE string VALUE 'COMPLETED',
+      cancelled     TYPE string VALUE 'CANCELLED',
+    END OF order_status.
+
+************************************************************
+* Operation Status
+************************************************************
+  CONSTANTS:
+    BEGIN OF operation_status,
+      new           TYPE string VALUE 'NEW',
+      approved      TYPE string VALUE 'APPROVED',
+      in_production TYPE string VALUE 'IN_PRODUCTION',
+      completed     TYPE string VALUE 'COMPLETED',
+      cancelled     TYPE string VALUE 'CANCELLED',
+    END OF operation_status.
+
+************************************************************
+* Reservation Status
+************************************************************
+  CONSTANTS:
+    BEGIN OF reserv_status,
+      pending  TYPE string VALUE 'PENDING',
+      reserved TYPE string VALUE 'RESERVED',
+      consumed TYPE string VALUE 'CONSUMED',
+      released TYPE string VALUE 'RELEASED',
+    END OF reserv_status.
+
+************************************************************
+* Demand
+************************************************************
+  CONSTANTS:
+    BEGIN OF demand_status,
+      open      TYPE string VALUE 'OPEN',
+      processed TYPE string VALUE 'PROCESSED',
+      cancelled TYPE string VALUE 'CANCELLED',
+    END OF demand_status.
+
+  CONSTANTS:
+    BEGIN OF demand_source,
+      manual   TYPE string VALUE 'MANUAL',
+      forecast TYPE string VALUE 'FORECAST',
+      sales    TYPE string VALUE 'SALES',
+    END OF demand_source.
+
+************************************************************
+* Planned Order
+************************************************************
+  CONSTANTS:
+    BEGIN OF planned_status,
+      open      TYPE string VALUE 'OPEN',
+      converted TYPE string VALUE 'CONVERTED',
+      cancelled TYPE string VALUE 'CANCELLED',
+    END OF planned_status.
+
+************************************************************
+* Cost Estimate
+************************************************************
+  CONSTANTS:
+    BEGIN OF cost_status,
+      draft     TYPE string VALUE 'DRAFT',
+      estimated TYPE string VALUE 'ESTIMATED',
+      actual    TYPE string VALUE 'ACTUAL',
+    END OF cost_status.
+
+************************************************************
+* Lot
+************************************************************
+  CONSTANTS:
+    BEGIN OF lot_status,
+      active   TYPE string VALUE 'ACTIVE',
+      consumed TYPE string VALUE 'CONSUMED',
+      expired  TYPE string VALUE 'EXPIRED',
+      blocked  TYPE string VALUE 'BLOCKED',
+    END OF lot_status.
+
+************************************************************
+* Lot Movement
+************************************************************
+  CONSTANTS:
+    BEGIN OF movement_type,
+      produced TYPE string VALUE 'PRODUCED',  " Üretim sonucu giriş
+      consumed TYPE string VALUE 'CONSUMED',  " Üretim için tüketim
+      issued   TYPE string VALUE 'ISSUED',    " Sevkiyat
+      received TYPE string VALUE 'RECEIVED',  " Mal kabul
+      adjusted TYPE string VALUE 'ADJUSTED',  " Düzeltme
+    END OF movement_type.
+
+************************************************************
+* BOM
+************************************************************
+  CONSTANTS:
+    BEGIN OF bom_status,
+      draft    TYPE string VALUE 'DRAFT',
+      active   TYPE string VALUE 'ACTIVE',
+      inactive TYPE string VALUE 'INACTIVE',
+    END OF bom_status.
+
+  CONSTANTS:
+    BEGIN OF item_category,
+      stock_item TYPE string VALUE 'STOCK',
+      phantom    TYPE string VALUE 'PHANTOM',
+      service    TYPE string VALUE 'SERVICE',
+    END OF item_category.
+
+************************************************************
+* Material Type
+************************************************************
+  CONSTANTS:
+    BEGIN OF mat_type,
+      finished  TYPE string VALUE 'FINISHED',
+      semi      TYPE string VALUE 'SEMI',
+      purchased TYPE string VALUE 'PURCHASED',
+      raw       TYPE string VALUE 'RAW',
+    END OF mat_type.
+
+************************************************************
+* Operation / Routing
+************************************************************
+  CONSTANTS:
+    BEGIN OF op_type,
+      assembly  TYPE string VALUE 'ASSEMBLY',
+      machining TYPE string VALUE 'MACHINING',
+      quality   TYPE string VALUE 'QUALITY',
+      packaging TYPE string VALUE 'PACKAGING',
+      general   TYPE string VALUE 'GENERAL',
+    END OF op_type.
+
+  CONSTANTS:
+    BEGIN OF routing,
+      wc_assembly   TYPE string VALUE 'WC_MON',
+      wc_machining  TYPE string VALUE 'WC_ISL',
+      mch_assembly  TYPE string VALUE 'MCH_002',
+      mch_machining TYPE string VALUE 'MCH_001',
+    END OF routing.
+
+************************************************************
+* İş Kuralları — Defaults
+* (eskiden magic number'lardı)
+************************************************************
+  CONSTANTS:
+    BEGIN OF defaults,
+      daily_working_hours    TYPE i             VALUE 8,
+      lot_expiry_days        TYPE i             VALUE 365,
+      planned_order_offset   TYPE i             VALUE 30,
+      operation_seq_increment TYPE i            VALUE 10,
+      capacity_pct_max       TYPE i             VALUE 999,
+    END OF defaults.
+
+************************************************************
+* Number Range Prefix'leri
+* (Tüm BO numaraları artık helper üzerinden burayı okur)
+************************************************************
+  CONSTANTS:
+    BEGIN OF num_prefix,
+      product_plan      TYPE string VALUE 'PP',
+      production_order  TYPE string VALUE 'ORD',
+      operation         TYPE string VALUE 'OP',
+      planned_order     TYPE string VALUE 'PO',
+      demand_forecast   TYPE string VALUE 'DF',
+      bom_header        TYPE string VALUE 'BOM',
+      cost_estimate     TYPE string VALUE 'CE',
+      reservation       TYPE string VALUE 'RSV',
+      lot               TYPE string VALUE 'ZAUTO',
+      lot_movement      TYPE string VALUE 'MOV',
+    END OF num_prefix.
+
+ENDINTERFACE.

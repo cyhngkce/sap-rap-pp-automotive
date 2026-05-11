@@ -1,0 +1,270 @@
+managed implementation in class zbp_auto_r_prod unique;
+strict ( 2 );
+with draft;
+
+define behavior for ZAUTO_R_PROD alias ProductPlan
+persistent table zauto_pp_prod
+draft table zauto_pp_prod_d
+etag master LocalLastChangedAt
+lock master total etag LastChangedAt
+authorization master ( global )
+{
+  create;
+  update;
+  delete;
+
+  field ( numbering : managed, readonly ) PlanUuid;
+  field ( mandatory ) PlanTitle, MaterialUuid,
+                    PlannedStartDate, PlannedEndDate;
+
+  field ( readonly ) PlanNumber, Status, ApprovedBy, ApprovedAt,RejectionReason;
+
+    action ( features : instance ) submitForApproval;
+    action ( features : instance ) approve;
+    action ( features : instance ) reject parameter zauto_s_reject_param;
+    action ( features : instance ) startProduction;
+    action ( features : instance ) completeProduction parameter zauto_s_complete_param;
+    action ( features : instance ) cancelPlan;
+
+  determination generatePlanNumber      on modify { create; }
+  determination setDefaultStatus        on modify { create; }
+
+
+  validation validateMandatoryFields    on save { create; update; }
+  validation validateStatusTransition   on save { field Status; }
+
+
+  draft action Edit;
+  draft action Activate optimized;
+  draft action Discard;
+  draft action Resume;
+  draft determine action Prepare
+  {
+    validation validateMandatoryFields;
+    validation validateStatusTransition;
+    validation CostEstimate~validateCostData;
+    validation ProdOrder~validateOrderQuantity;
+    validation Operation~validateMachineAssignment;
+
+  }
+
+side effects
+{
+  action submitForApproval     affects $self;
+  action approve               affects $self, entity _Reservation, entity _ProductionOrder;
+  action reject                affects $self;
+  action startProduction       affects $self, entity _ProductionOrder, entity _Reservation;
+  action completeProduction    affects $self, entity _ProductionOrder, entity _CostEstimate;
+  action cancelPlan            affects $self, entity _Reservation;
+}
+
+  association _ProductionOrder { create; with draft; }
+  association _Reservation     { create; with draft; }
+  association _CostEstimate    { create; with draft; }
+
+  mapping for zauto_pp_prod corresponding
+  {
+    PlanUuid         = plan_uuid;
+    PlanNumber       = plan_number;
+    PlanTitle        = plan_title;
+    MaterialUuid     = material_uuid;
+    MaterialCode     = material_code;
+    PlannedStartDate = planned_start_date;
+    PlannedEndDate   = planned_end_date;
+    Status           = status;
+    RejectionReason  = rejection_reason;
+    ApprovedBy       = approved_by;
+    ApprovedAt       = approved_at;
+    Notes            = notes;
+    CreatedBy        = created_by;
+    CreatedAt        = created_at;
+    LastChangedBy    = last_changed_by;
+    LastChangedAt    = last_changed_at;
+    LocalLastChangedAt = local_last_changed_at;
+  }
+}
+
+define behavior for ZAUTO_R_Order alias ProdOrder
+persistent table zauto_pp_order
+draft table zauto_pp_order_d
+etag master LocalLastChangedAt
+lock dependent by _Plan
+authorization dependent by _Plan
+{
+  update;
+  delete;
+
+  field ( numbering : managed, readonly ) OrderUuid;
+  field ( readonly ) OrderNumber, CompletionRate,PlanUuid;
+  field ( mandatory ) MaterialUuid, OrderQuantity, OrderUom,
+                      PlannedStartDate, PlannedEndDate;
+
+
+  validation validateOrderQuantity on save { create; update; }
+  determination generateOrderNumber on modify { create; }
+  determination setDefaultOrderStatus on modify { create; }
+
+  association _Plan { with draft; }
+  association _Operation { create; with draft; }
+
+  mapping for zauto_pp_order corresponding
+  {
+    OrderUuid        = order_uuid;
+    OrderNumber      = order_number;
+    PlanUuid         = plan_uuid;
+    MaterialUuid     = material_uuid;
+    MaterialCode     = material_code;
+    WorkcenterUuid   = workcenter_uuid;
+    OrderQuantity    = order_quantity;
+    OrderUom         = order_uom;
+    PlannedStartDate = planned_start_date;
+    PlannedEndDate   = planned_end_date;
+    ActualStartDate  = actual_start_date;
+    ActualEndDate    = actual_end_date;
+    Status           = status;
+    CompletionRate   = completion_rate;
+    LotUuid          = lot_uuid;
+    Notes            = notes;
+    CreatedBy        = created_by;
+    CreatedAt        = created_at;
+    LastChangedBy    = last_changed_by;
+    LastChangedAt    = last_changed_at;
+    LocalLastChangedAt = local_last_changed_at;
+  }
+}
+
+define behavior for ZAUTO_R_OPRTN alias Operation
+persistent table zauto_pp_oprtn
+draft table zauto_pp_oprtn_d
+etag master LocalLastChangedAt
+lock dependent by _Plan
+authorization dependent by _Plan
+{
+  update;
+  delete;
+
+  field ( numbering : managed, readonly ) OperationUuid;
+  field ( readonly ) OperationNumber, OrderUuid, PlanUuid;
+  field ( mandatory ) OperationName, WorkcenterUuid,
+                      PlannedStartDate, PlannedEndDate, PlannedDuration;
+
+  validation validateMachineAssignment    on save { create; update; }
+  determination generateOperationNumber on modify { create; }
+  determination setDefaultOperationStatus on modify { create; }
+
+
+  association _ProductionOrder{ with draft; }
+  association _Plan{ with draft; }
+
+  mapping for zauto_pp_oprtn corresponding
+  {
+    OperationUuid      = operation_uuid;
+    OperationNumber    = operation_number;
+    OrderUuid          = order_uuid;
+    PlanUuid           = plan_uuid;
+    SequenceNumber     = sequence_number;
+    OperationName      = operation_name;
+    OperationType      = operation_type;
+    WorkcenterUuid     = workcenter_uuid;
+    MachineUuid        = machine_uuid;
+    PlannedStartDate   = planned_start_date;
+    PlannedEndDate     = planned_end_date;
+    ActualStartDate    = actual_start_date;
+    ActualEndDate      = actual_end_date;
+    PlannedDuration    = planned_duration;
+    ActualDuration     = actual_duration;
+    DurationUom        = duration_uom;
+    Status             = status;
+    CapacityPercentage = capacity_percentage;
+    Notes              = notes;
+    CreatedBy          = created_by;
+    CreatedAt          = created_at;
+    LastChangedBy      = last_changed_by;
+    LastChangedAt      = last_changed_at;
+    LocalLastChangedAt = local_last_changed_at;
+  }
+}
+
+define behavior for ZAUTO_R_StockReservation alias StockReservation
+persistent table zauto_pp_reserv
+draft table zauto_pp_rserv_d
+lock dependent by _Plan
+authorization dependent by _Plan
+etag master LocalLastChangedAt
+{
+
+  update;
+  delete;
+
+  field ( numbering : managed, readonly ) ReservationUuid;
+  field ( readonly )  ReservationNumber, PlanUuid;
+  determination generateReservationNumber on modify { create; }
+
+  association _Plan { with draft; }
+
+  mapping for zauto_pp_reserv corresponding
+  {
+    ReservationUuid    = reservation_uuid;
+    ReservationNumber  = reservation_number;
+    PlanUuid           = plan_uuid;
+    MaterialUuid       = material_uuid;
+    MaterialCode       = material_code;
+    ReservedQuantity   = reserved_quantity;
+    ReservedUom        = reserved_uom;
+    ReservationDate    = reservation_date;
+    Status             = status;
+    Notes              = notes;
+    CreatedBy          = created_by;
+    CreatedAt          = created_at;
+    LastChangedBy      = last_changed_by;
+    LastChangedAt      = last_changed_at;
+    LocalLastChangedAt = local_last_changed_at;
+  }
+}
+
+define behavior for ZAUTO_R_CostEstimate alias CostEstimate
+persistent table zauto_pp_cost
+draft table zauto_pp_cost_d
+lock dependent by _Plan
+authorization dependent by _Plan
+etag master LocalLastChangedAt
+{
+  update;
+  delete;
+
+  field ( numbering : managed, readonly ) CostUuid;
+  field ( readonly ) CostNumber, PlanUuid, Variance, VariancePercentage;
+  field ( mandatory ) MaterialUuid, Currency;
+
+  determination generateCostNumber on modify { create; }
+  validation validateCostData on save { create; update; }
+
+
+
+  association _Plan { with draft; }
+
+  mapping for zauto_pp_cost corresponding
+  {
+    CostUuid           = cost_uuid;
+    CostNumber         = cost_number;
+    PlanUuid           = plan_uuid;
+    MaterialUuid       = material_uuid;
+    MaterialCode       = material_code;
+    MaterialCost       = material_cost;
+    LaborCost          = labor_cost;
+    OverheadCost       = overhead_cost;
+    TotalCost          = total_cost;
+    ActualCost         = actual_cost;
+    Variance           = variance;
+    Currency           = currency;
+    VariancePercentage = variance_percentage;
+    CostDate           = cost_date;
+    Status             = status;
+    Notes              = notes;
+    CreatedBy          = created_by;
+    CreatedAt          = created_at;
+    LastChangedBy      = last_changed_by;
+    LastChangedAt      = last_changed_at;
+    LocalLastChangedAt = local_last_changed_at;
+  }
+}

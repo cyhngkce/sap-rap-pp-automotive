@@ -1,0 +1,7 @@
+@EndUserText.label : 'Reject Parameter'
+@AbapCatalog.enhancement.category : #NOT_EXTENSIBLE
+define structure zauto_s_reject_param {
+
+  rejection_reason : abap.char(255);
+
+}

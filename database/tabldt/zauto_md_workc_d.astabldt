@@ -1,0 +1,29 @@
+@EndUserText.label : 'Work Center Master Table'
+@AbapCatalog.enhancement.category : #NOT_EXTENSIBLE
+@AbapCatalog.tableCategory : #TRANSPARENT
+@AbapCatalog.deliveryClass : #A
+@AbapCatalog.dataMaintenance : #RESTRICTED
+define table zauto_md_workc_d {
+
+  key client         : abap.clnt not null;
+  key workcenteruuid : sysuuid_x16 not null;
+  "%admin"           : include sych_bdl_draft_admin_inc;
+  workcenterid       : abap.char(8);
+  workcentername     : abap.char(60);
+  plant              : abap.char(4);
+  @Semantics.quantity.unitOfMeasure : 'zauto_md_workc_d.capacityuom'
+  capacity           : abap.quan(13,3);
+  capacityuom        : abap.unit(3);
+  @Semantics.amount.currencyCode : 'zauto_md_workc_d.currency'
+  costperhour        : abap.curr(15,2);
+  currency           : abap.cuky;
+  validfrom          : abap.dats;
+  validto            : abap.dats;
+  isactive           : abap_boolean;
+  createdby          : abp_creation_user;
+  createdat          : abp_creation_tstmpl;
+  lastchangedby      : abp_lastchange_user;
+  lastchangedat      : abp_lastchange_tstmpl;
+  locallastchangedat : abp_locinst_lastchange_tstmpl;
+
+}

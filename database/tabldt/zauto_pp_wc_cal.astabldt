@@ -1,0 +1,25 @@
+@EndUserText.label : 'Work Center Calendar'
+@AbapCatalog.enhancement.category : #NOT_EXTENSIBLE
+@AbapCatalog.tableCategory : #TRANSPARENT
+@AbapCatalog.deliveryClass : #A
+@AbapCatalog.dataMaintenance : #RESTRICTED
+define table zauto_pp_wc_cal {
+
+  key client             : abap.clnt not null;
+  key wc_cal_uuid        : sysuuid_x16 not null;
+  workcenter_uuid        : sysuuid_x16 not null;
+  calendar_date          : abap.dats not null;
+  available_hours        : abap.dec(7,2) not null;
+  used_hours             : abap.dec(7,2);
+  remaining_hours        : abap.dec(7,2);
+  utilization_percentage : abap.dec(5,2);
+  is_working_day         : abap_boolean;
+  shift_count            : abap.int1;
+  notes                  : abap.char(255);
+  created_by             : abp_creation_user;
+  created_at             : abp_creation_tstmpl;
+  last_changed_by        : abp_lastchange_user;
+  last_changed_at        : abp_lastchange_tstmpl;
+  local_last_changed_at  : abp_locinst_lastchange_tstmpl;
+
+}

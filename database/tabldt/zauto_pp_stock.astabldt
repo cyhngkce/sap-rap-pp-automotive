@@ -1,0 +1,28 @@
+@EndUserText.label : 'Stock Ledger Table'
+@AbapCatalog.enhancement.category : #NOT_EXTENSIBLE
+@AbapCatalog.tableCategory : #TRANSPARENT
+@AbapCatalog.deliveryClass : #A
+@AbapCatalog.dataMaintenance : #RESTRICTED
+define table zauto_pp_stock {
+
+  key client            : abap.clnt not null;
+  key stock_uuid        : sysuuid_x16 not null;
+  material_uuid         : sysuuid_x16 not null;
+  material_code         : abap.char(18) not null;
+  @Semantics.quantity.unitOfMeasure : 'zauto_pp_stock.stock_uom'
+  total_quantity        : abap.quan(13,3);
+  @Semantics.quantity.unitOfMeasure : 'zauto_pp_stock.stock_uom'
+  reserved_quantity     : abap.quan(13,3);
+  @Semantics.quantity.unitOfMeasure : 'zauto_pp_stock.stock_uom'
+  free_quantity         : abap.quan(13,3);
+  stock_uom             : abap.unit(3);
+  last_movement_date    : abap.dats;
+  storage_location      : abap.char(10);
+  notes                 : abap.char(255);
+  created_by            : abp_creation_user;
+  created_at            : abp_creation_tstmpl;
+  last_changed_by       : abp_lastchange_user;
+  last_changed_at       : abp_lastchange_tstmpl;
+  local_last_changed_at : abp_locinst_lastchange_tstmpl;
+
+}

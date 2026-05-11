@@ -1,0 +1,27 @@
+@EndUserText.label : 'Machine Master Table'
+@AbapCatalog.enhancement.category : #NOT_EXTENSIBLE
+@AbapCatalog.tableCategory : #TRANSPARENT
+@AbapCatalog.deliveryClass : #A
+@AbapCatalog.dataMaintenance : #RESTRICTED
+define table zauto_md_machi_d {
+
+  key client         : abap.clnt not null;
+  key machineuuid    : sysuuid_x16 not null;
+  "%admin"           : include sych_bdl_draft_admin_inc;
+  machineid          : abap.char(8);
+  machinename        : abap.char(60);
+  workcenteruuid     : sysuuid_x16;
+  @Semantics.quantity.unitOfMeasure : 'zauto_md_machi_d.capacityuom'
+  maxcapacity        : abap.quan(13,3);
+  capacityuom        : abap.unit(3);
+  setuptime          : abap.dec(7,2);
+  setuptimeuom       : abap.char(3);
+  status             : abap.char(12);
+  isactive           : abap_boolean;
+  createdby          : abp_creation_user;
+  createdat          : abp_creation_tstmpl;
+  lastchangedby      : abp_lastchange_user;
+  lastchangedat      : abp_lastchange_tstmpl;
+  locallastchangedat : abp_locinst_lastchange_tstmpl;
+
+}

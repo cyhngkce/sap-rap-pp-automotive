@@ -1,0 +1,91 @@
+managed implementation in class zbp_zauto_r_lotmaster unique;
+strict ( 2 );
+with draft;
+with cross associations;
+
+define behavior for ZAUTO_R_LotMaster alias LotMaster
+persistent table zauto_pp_lot
+draft table zauto_pp_lot_d
+etag master LocalLastChangedAt
+lock master total etag LastChangedAt
+authorization master ( global )
+{
+  create;
+  update;
+  delete;
+
+  association _Movement { create; with draft; }
+
+  field ( numbering : managed, readonly ) LotUuid;
+  field ( readonly ) LotNumber;
+  field ( mandatory ) MaterialUuid, Quantity, LotUom, ProductionDate;
+
+  determination generateLotNumber on modify { create; }
+
+  draft action Edit;
+  draft action Activate optimized;
+  draft action Discard;
+  draft action Resume;
+  draft determine action Prepare { }
+
+  mapping for zauto_pp_lot corresponding
+  {
+    LotUuid          = lot_uuid;
+    LotNumber        = lot_number;
+    MaterialUuid     = material_uuid;
+    MaterialCode     = material_code;
+    OrderUuid        = order_uuid;
+    PlanUuid         = plan_uuid;
+    Quantity         = quantity;
+    LotUom           = lot_uom;
+    ProductionDate   = production_date;
+    ExpiryDate       = expiry_date;
+    Status           = status;
+    Notes            = notes;
+    CreatedBy        = created_by;
+    CreatedAt        = created_at;
+    LastChangedBy    = last_changed_by;
+    LastChangedAt    = last_changed_at;
+    LocalLastChangedAt = local_last_changed_at;
+  }
+}
+define behavior for ZAUTO_R_LotMovement alias LotMovement
+persistent table zauto_pp_lot_mov
+draft table zauto_pp_lotmv_d
+lock dependent by _Lot
+authorization dependent by _Lot
+etag master LocalLastChangedAt
+{
+  update;
+  delete;
+
+  field ( numbering : managed, readonly ) MovementUuid;
+  field ( readonly ) MovementNumber, LotUuid;
+  field ( mandatory ) MaterialUuid, MovementType, MovementQuantity, MovementUom;
+
+  determination generateMovementNumber on modify { create; }
+
+  association _Lot { with draft; }
+  association _Material;
+
+  mapping for zauto_pp_lot_mov corresponding
+  {
+    MovementUuid       = movement_uuid;
+    MovementNumber     = movement_number;
+    LotUuid            = lot_uuid;
+    MaterialUuid       = material_uuid;
+    MaterialCode       = material_code;
+    MovementType       = movement_type;
+    MovementDate       = movement_date;
+    MovementTime       = movement_time;
+    MovementQuantity   = movement_quantity;
+    MovementUom        = movement_uom;
+    ReferenceUuid      = reference_uuid;
+    Notes              = notes;
+    CreatedBy          = created_by;
+    CreatedAt          = created_at;
+    LastChangedBy      = last_changed_by;
+    LastChangedAt      = last_changed_at;
+    LocalLastChangedAt = local_last_changed_at;
+  }
+}

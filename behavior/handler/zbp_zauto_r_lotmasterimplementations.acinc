@@ -1,0 +1,81 @@
+CLASS lhc_lotmovement DEFINITION INHERITING FROM cl_abap_behavior_handler.
+
+  PRIVATE SECTION.
+
+    METHODS generateMovementNumber FOR DETERMINE ON MODIFY
+      IMPORTING keys FOR LotMovement~generateMovementNumber.
+
+ENDCLASS.
+
+CLASS lhc_lotmovement IMPLEMENTATION.
+
+ METHOD generateMovementNumber.
+    READ ENTITIES OF ZAUTO_R_LotMaster IN LOCAL MODE
+      ENTITY LotMovement
+        FIELDS ( MovementNumber )
+        WITH CORRESPONDING #( keys )
+      RESULT DATA(lt_movs).
+
+    DATA lt_upd TYPE TABLE FOR UPDATE ZAUTO_R_LotMaster\\LotMovement.
+
+    LOOP AT lt_movs INTO DATA(ls).
+      APPEND VALUE #(
+        %tky           = ls-%tky
+        MovementNumber = zcl_zauto_pp_helper=>generate_business_number(
+                           iv_prefix   = zif_zauto_pp_const=>num_prefix-lot_movement
+                           iv_sequence = sy-tabix )
+      ) TO lt_upd.
+    ENDLOOP.
+
+    MODIFY ENTITIES OF ZAUTO_R_LotMaster IN LOCAL MODE
+      ENTITY LotMovement
+        UPDATE FIELDS ( MovementNumber )
+        WITH lt_upd.
+  ENDMETHOD.
+
+ENDCLASS.
+
+CLASS lhc_LotMaster DEFINITION INHERITING FROM cl_abap_behavior_handler.
+  PRIVATE SECTION.
+
+    METHODS get_global_authorizations FOR GLOBAL AUTHORIZATION
+      IMPORTING REQUEST requested_authorizations FOR LotMaster RESULT result.
+
+    METHODS generateLotNumber FOR DETERMINE ON MODIFY
+      IMPORTING keys FOR LotMaster~generateLotNumber.
+
+ENDCLASS.
+
+CLASS lhc_LotMaster IMPLEMENTATION.
+
+   METHOD get_global_authorizations.
+    result-%create = if_abap_behv=>auth-allowed.
+    result-%update = if_abap_behv=>auth-allowed.
+    result-%delete = if_abap_behv=>auth-allowed.
+  ENDMETHOD.
+
+METHOD generateLotNumber.
+    READ ENTITIES OF ZAUTO_R_LotMaster IN LOCAL MODE
+      ENTITY LotMaster
+        FIELDS ( LotNumber )
+        WITH CORRESPONDING #( keys )
+      RESULT DATA(lt_lots).
+
+    DATA lt_upd TYPE TABLE FOR UPDATE ZAUTO_R_LotMaster\\LotMaster.
+
+    LOOP AT lt_lots INTO DATA(ls).
+      APPEND VALUE #(
+        %tky      = ls-%tky
+        LotNumber = zcl_zauto_pp_helper=>generate_business_number(
+                      iv_prefix   = zif_zauto_pp_const=>num_prefix-lot
+                      iv_sequence = sy-tabix )
+      ) TO lt_upd.
+    ENDLOOP.
+
+    MODIFY ENTITIES OF ZAUTO_R_LotMaster IN LOCAL MODE
+      ENTITY LotMaster
+        UPDATE FIELDS ( LotNumber )
+        WITH lt_upd.
+  ENDMETHOD.
+
+ENDCLASS.

@@ -1,0 +1,43 @@
+managed implementation in class zbp_zauto_r_stockledger unique;
+strict ( 2 );
+with draft;
+
+define behavior for ZAUTO_R_StockLedger alias StockLedger
+persistent table zauto_pp_stock
+draft table zauto_pp_stock_d
+etag master LocalLastChangedAt
+lock master total etag LastChangedAt
+authorization master ( global )
+{
+  create;
+  update;
+  delete;
+
+  field ( numbering : managed, readonly ) StockUuid;
+  field ( mandatory ) MaterialUuid, StockUom;
+
+  draft action Edit;
+  draft action Activate optimized;
+  draft action Discard;
+  draft action Resume;
+  draft determine action Prepare { }
+
+  mapping for zauto_pp_stock corresponding
+  {
+    StockUuid          = stock_uuid;
+    MaterialUuid       = material_uuid;
+    MaterialCode       = material_code;
+    TotalQuantity      = total_quantity;
+    ReservedQuantity   = reserved_quantity;
+    FreeQuantity       = free_quantity;
+    StockUom           = stock_uom;
+    LastMovementDate   = last_movement_date;
+    StorageLocation    = storage_location;
+    Notes              = notes;
+    CreatedBy          = created_by;
+    CreatedAt          = created_at;
+    LastChangedBy      = last_changed_by;
+    LastChangedAt      = last_changed_at;
+    LocalLastChangedAt = local_last_changed_at;
+  }
+}

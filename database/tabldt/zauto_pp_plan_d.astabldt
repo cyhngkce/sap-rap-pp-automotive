@@ -1,0 +1,31 @@
+@EndUserText.label : 'Planned Order'
+@AbapCatalog.enhancement.category : #EXTENSIBLE_ANY
+@AbapCatalog.tableCategory : #TRANSPARENT
+@AbapCatalog.deliveryClass : #A
+@AbapCatalog.dataMaintenance : #RESTRICTED
+define table zauto_pp_plan_d {
+
+  key mandt            : mandt not null;
+  key plannedorderuuid : sysuuid_x16 not null;
+  plannedordernumber   : abap.char(12);
+  demanduuid           : sysuuid_x16;
+  mrprunuuid           : sysuuid_x16;
+  materialuuid         : sysuuid_x16;
+  materialcode         : abap.char(18);
+  @Semantics.quantity.unitOfMeasure : 'zauto_pp_plan_d.planneduom'
+  plannedquantity      : abap.quan(13,3);
+  planneduom           : abap.unit(3);
+  suggestedstartdate   : abap.dats;
+  suggestedenddate     : abap.dats;
+  status               : abap.char(12);
+  statuscriticality    : abap.int1;
+  productionorderuuid  : sysuuid_x16;
+  notes                : abap.char(255);
+  createdby            : abp_creation_user;
+  createdat            : abp_creation_tstmpl;
+  lastchangedby        : abp_lastchange_user;
+  lastchangedat        : abp_lastchange_tstmpl;
+  locallastchangedat   : abp_locinst_lastchange_tstmpl;
+  "%admin"             : include sych_bdl_draft_admin_inc;
+
+}

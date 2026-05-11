@@ -1,0 +1,27 @@
+@EndUserText.label : 'BOM Header Table'
+@AbapCatalog.enhancement.category : #NOT_EXTENSIBLE
+@AbapCatalog.tableCategory : #TRANSPARENT
+@AbapCatalog.deliveryClass : #A
+@AbapCatalog.dataMaintenance : #RESTRICTED
+define table zauto_p_bm_hdr_d {
+
+  key client         : abap.clnt not null;
+  key bomuuid        : sysuuid_x16 not null;
+  "%admin"           : include sych_bdl_draft_admin_inc;
+  bomnumber          : abap.char(12);
+  materialuuid       : sysuuid_x16;
+  materialcode       : abap.char(18);
+  validfrom          : abap.dats;
+  validto            : abap.dats;
+  @Semantics.quantity.unitOfMeasure : 'zauto_p_bm_hdr_d.baseuom'
+  basequantity       : abap.quan(13,3);
+  baseuom            : abap.unit(3);
+  status             : abap.char(10);
+  notes              : abap.char(255);
+  createdby          : abp_creation_user;
+  createdat          : abp_creation_tstmpl;
+  lastchangedby      : abp_lastchange_user;
+  lastchangedat      : abp_lastchange_tstmpl;
+  locallastchangedat : abp_locinst_lastchange_tstmpl;
+
+}

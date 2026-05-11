@@ -1,0 +1,36 @@
+CLASS lhc_Shift DEFINITION INHERITING FROM cl_abap_behavior_handler.
+  PRIVATE SECTION.
+
+    METHODS get_global_authorizations FOR GLOBAL AUTHORIZATION
+      IMPORTING REQUEST requested_authorizations FOR Shift RESULT result.
+    METHODS calculateWorkingHours FOR DETERMINE ON MODIFY
+      IMPORTING keys FOR Shift~calculateWorkingHours.
+
+ENDCLASS.
+
+CLASS lhc_Shift IMPLEMENTATION.
+
+  METHOD get_global_authorizations.
+    result-%create = if_abap_behv=>auth-allowed.
+    result-%update = if_abap_behv=>auth-allowed.
+    result-%delete = if_abap_behv=>auth-allowed.
+  ENDMETHOD.
+
+    METHOD calculateWorkingHours.
+      READ ENTITIES OF ZAUTO_R_Shift IN LOCAL MODE
+        ENTITY Shift
+          FIELDS ( StartTime EndTime )
+          WITH CORRESPONDING #( keys )
+        RESULT DATA(lt_shifts).
+
+      MODIFY ENTITIES OF ZAUTO_R_Shift IN LOCAL MODE
+        ENTITY Shift
+          UPDATE FIELDS ( WorkingHours )
+          WITH VALUE #( FOR ls IN lt_shifts
+                        ( %tky         = ls-%tky
+                          WorkingHours = CONV #(
+                            ( ls-EndTime - ls-StartTime ) / 3600
+                          ) ) ).
+    ENDMETHOD.
+
+ENDCLASS.

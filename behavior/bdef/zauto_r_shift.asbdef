@@ -1,0 +1,47 @@
+managed implementation in class zbp_zauto_r_shift unique;
+strict ( 2 );
+with draft;
+
+define behavior for ZAUTO_R_Shift alias Shift
+persistent table zauto_md_shift
+draft table zauto_md_shift_d
+etag master LocalLastChangedAt
+lock master total etag LastChangedAt
+authorization master ( global )
+{
+  create;
+  update;
+  delete;
+
+  field ( numbering : managed, readonly ) ShiftUuid;
+  field ( readonly ) WorkingHours;
+
+  field ( mandatory ) ShiftId, ShiftName, WorkcenterUuid,
+                      StartTime, EndTime, ValidDays;
+
+  determination calculateWorkingHours on modify { field StartTime; field EndTime; }
+
+  draft action Edit;
+  draft action Activate optimized;
+  draft action Discard;
+  draft action Resume;
+  draft determine action Prepare { }
+
+  mapping for zauto_md_shift corresponding
+  {
+    ShiftUuid        = shift_uuid;
+    ShiftId          = shift_id;
+    ShiftName        = shift_name;
+    WorkcenterUuid   = workcenter_uuid;
+    StartTime        = start_time;
+    EndTime          = end_time;
+    WorkingHours     = working_hours;
+    ValidDays        = valid_days;
+    IsActive         = is_active;
+    CreatedBy        = created_by;
+    CreatedAt        = created_at;
+    LastChangedBy    = last_changed_by;
+    LastChangedAt    = last_changed_at;
+    LocalLastChangedAt = local_last_changed_at;
+  }
+}
